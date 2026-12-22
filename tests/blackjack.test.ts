@@ -1,13 +1,30 @@
-﻿import { describe, it, expect } from "vitest";
-import { createDeck, shuffle, createShoe, draw } from "@/engine/cards";
+import { describe, it, expect } from "vitest";
+import { createDeck, shuffle, createShoe, draw, type Card, type Rank, type Suit } from "@/engine/cards";
 import { handValue as bjHandValue, isBlackjack } from "@/engine/blackjack/rules";
-import { createGame, placeBet, hit, stand, newRound } from "@/engine/blackjack/game";
+import { createGame, placeBet, hit, stand, newRound, type BlackjackState } from "@/engine/blackjack/game";
+
+const c = (rank: Rank, suit: Suit = "spades"): Card => ({ rank, suit, faceUp: true });
+
+function makeState(overrides: Partial<BlackjackState>): BlackjackState {
+  return {
+    ...createGame({ startingBalance: 1000 }),
+    phase: "playerTurn",
+    bet: 50,
+    balance: 950,
+    player: [c("10"), c("6", "hearts")],
+    dealer: [c("9", "clubs"), { ...c("7", "diamonds"), faceUp: false }],
+    shoe: [c("2", "clubs"), c("3", "clubs")],
+    result: null,
+    message: "",
+    ...overrides,
+  };
+}
 
 describe("cards", () => {
   it("creates a 52-card deck", () => {
     const deck = createDeck();
     expect(deck).toHaveLength(52);
-    const unique = new Set(deck.map((c) => `${c.rank}-${c.suit}`));
+    const unique = new Set(deck.map((card) => `${card.rank}-${card.suit}`));
     expect(unique.size).toBe(52);
   });
 
@@ -33,8 +50,6 @@ describe("cards", () => {
 });
 
 describe("blackjack rules", () => {
-  const c = (rank: any, suit: any = "spades") => ({ rank, suit, faceUp: true });
-
   it("calculates simple totals", () => {
     expect(bjHandValue([c("10"), c("7")]).total).toBe(17);
   });
@@ -87,48 +102,18 @@ describe("blackjack game", () => {
     expect(() => placeBet(g, 200)).toThrow();
   });
 
-  it("hit adds a card or settles on bust", () => {
-    const base = createGame({ startingBalance: 1000 });
-    const state: any = {
-      ...base,
-      phase: "playerTurn",
-      bet: 50,
-      balance: 950,
-      player: [
-        { rank: "10", suit: "spades", faceUp: true },
-        { rank: "6", suit: "hearts", faceUp: true },
-      ],
-      dealer: [
-        { rank: "9", suit: "clubs", faceUp: true },
-        { rank: "7", suit: "diamonds", faceUp: false },
-      ],
-      shoe: [
-        { rank: "2", suit: "clubs", faceUp: true },
-        { rank: "3", suit: "clubs", faceUp: true },
-      ],
-    };
-    const after = hit(state);
+  it("hit adds a card", () => {
+    const after = hit(makeState({}));
     expect(after.player).toHaveLength(3);
     expect(after.phase).toBe("playerTurn");
     expect(after.player[2].rank).toBe("2");
   });
 
   it("busts on hit over 21", () => {
-    const state: any = {
-      ...createGame({ startingBalance: 1000 }),
-      phase: "playerTurn",
-      bet: 50,
-      balance: 950,
-      player: [
-        { rank: "10", suit: "spades", faceUp: true },
-        { rank: "7", suit: "hearts", faceUp: true },
-      ],
-      dealer: [
-        { rank: "9", suit: "clubs", faceUp: true },
-        { rank: "7", suit: "diamonds", faceUp: false },
-      ],
-      shoe: [{ rank: "K", suit: "clubs", faceUp: true }],
-    };
+    const state = makeState({
+      player: [c("10"), c("7", "hearts")],
+      shoe: [c("K", "clubs")],
+    });
     const after = hit(state);
     expect(after.phase).toBe("settled");
     expect(after.result).toBe("lose");
@@ -136,21 +121,13 @@ describe("blackjack game", () => {
   });
 
   it("stand resolves against dealer", () => {
-    const state: any = {
-      ...createGame({ startingBalance: 1000 }),
-      phase: "playerTurn",
+    const state = makeState({
       bet: 100,
       balance: 900,
-      player: [
-        { rank: "10", suit: "spades", faceUp: true },
-        { rank: "9", suit: "hearts", faceUp: true },
-      ],
-      dealer: [
-        { rank: "10", suit: "clubs", faceUp: true },
-        { rank: "7", suit: "diamonds", faceUp: false },
-      ],
+      player: [c("10"), c("9", "hearts")], // 19
+      dealer: [c("10", "clubs"), { ...c("7", "diamonds"), faceUp: false }], // 17
       shoe: [],
-    };
+    });
     const after = stand(state);
     expect(after.phase).toBe("settled");
     expect(after.result).toBe("win");
@@ -158,16 +135,15 @@ describe("blackjack game", () => {
   });
 
   it("newRound resets hand but keeps balance", () => {
-    const state: any = {
-      ...createGame({ startingBalance: 1000 }),
+    const state = makeState({
       phase: "settled",
       bet: 100,
       balance: 1100,
-      player: [{ rank: "10", suit: "spades", faceUp: true }],
-      dealer: [{ rank: "9", suit: "clubs", faceUp: true }],
+      player: [c("10")],
+      dealer: [c("9", "clubs")],
       result: "win",
       shoe: [],
-    };
+    });
     const next = newRound(state);
     expect(next.phase).toBe("betting");
     expect(next.balance).toBe(1100);

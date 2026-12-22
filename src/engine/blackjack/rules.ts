@@ -1,4 +1,4 @@
-﻿import type { Card } from "../cards";
+import type { Card } from "../cards";
 
 export interface HandValue {
   total: number; // best total <= 21, or smallest bust total

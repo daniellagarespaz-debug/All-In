@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import type { Card } from "@/engine/cards";
 import { isRed } from "@/engine/cards";

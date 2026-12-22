@@ -1,4 +1,4 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { LogoMark } from "@/components/Logo";
 
 const games = [

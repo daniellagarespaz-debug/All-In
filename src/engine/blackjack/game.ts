@@ -1,4 +1,4 @@
-﻿import type { Card } from "../cards";
+import type { Card } from "../cards";
 import { createShoe, draw } from "../cards";
 import { handValue } from "./rules";
 

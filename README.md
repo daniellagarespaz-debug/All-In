@@ -1,4 +1,4 @@
-﻿# All In
+# All In
 
 Casino virtual de entretenimiento (dinero ficticio, sin dinero real).
 

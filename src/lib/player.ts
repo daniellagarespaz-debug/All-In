@@ -1,4 +1,4 @@
-﻿import { cookies } from "next/headers";
+import { cookies } from "next/headers";
 import { prisma } from "./prisma";
 
 export const PLAYER_COOKIE = "allin_player_id";

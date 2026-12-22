@@ -1,4 +1,4 @@
-﻿export function Logo({ className = "" }: { className?: string }) {
+export function Logo({ className = "" }: { className?: string }) {
   return (
     <span className={`font-black tracking-tight select-none ${className}`}>
       <span className="text-white">Al</span>

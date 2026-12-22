@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { CardView, EmptyCardSlot } from "@/components/CardView";
 import { LogoMark } from "@/components/Logo";
 import { handValue } from "@/engine/blackjack/rules";
@@ -189,7 +190,7 @@ export function BlackjackTable() {
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <a href="/" className="transition hover:opacity-90"><LogoMark /></a>
+          <Link href="/" className="transition hover:opacity-90"><LogoMark /></Link>
           <span className="hidden sm:inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
             Dinero ficticio · Solo entretenimiento
           </span>
