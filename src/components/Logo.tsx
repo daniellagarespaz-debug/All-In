@@ -1,3 +1,6 @@
+﻿import Image from "next/image";
+import Link from "next/link";
+
 export function Logo({ className = "" }: { className?: string }) {
   return (
     <span className={`font-black tracking-tight select-none ${className}`}>
@@ -10,11 +13,15 @@ export function Logo({ className = "" }: { className?: string }) {
 
 export function LogoMark({ className = "" }: { className?: string }) {
   return (
-    <div className={`flex items-center gap-2 ${className}`}>
-      <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-gold text-[#1a1408] font-black text-lg shadow-[0_0_20px_rgba(242,193,78,0.25)]">
-        A
-      </span>
-      <Logo className="text-2xl" />
-    </div>
+    <Link href="/" className={`inline-flex items-center ${className}`} aria-label="All In inicio">
+      <Image
+        src="/Logo.png"
+        alt="All In"
+        width={420}
+        height={140}
+        priority
+        className="h-12 w-auto sm:h-14"
+      />
+    </Link>
   );
 }

@@ -1,3 +1,4 @@
+﻿import Image from "next/image";
 import Link from "next/link";
 import { LogoMark } from "@/components/Logo";
 
@@ -39,22 +40,47 @@ export default function Home() {
       </header>
 
       <main className="flex flex-1 flex-col justify-center py-10 sm:py-16">
-        <div className="max-w-2xl">
-          <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-gold/25 bg-gold/10 px-3 py-1 text-xs font-semibold tracking-wide text-gold-soft">
-            <span className="h-1.5 w-1.5 rounded-full bg-gold" />
-            CASINO VIRTUAL
-          </p>
-          <h1 className="text-4xl font-black tracking-tight text-white sm:text-6xl">
-            Apuesta. Juega.
-            <span className="block text-gold">Sin riesgos.</span>
-          </h1>
-          <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg">
-            Un casino para divertirte con fichas ficticias. Empieza con blackjack contra la banca
-            y, más adelante, póker contra NPCs y más juegos.
-          </p>
+        <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr]">
+          <div className="max-w-2xl">
+            <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-gold/25 bg-gold/10 px-3 py-1 text-xs font-semibold tracking-wide text-gold-soft">
+              <span className="h-1.5 w-1.5 rounded-full bg-gold" />
+              CASINO VIRTUAL
+            </p>
+            <h1 className="text-4xl font-black tracking-tight text-white sm:text-6xl">
+              Apuesta. Juega.
+              <span className="block text-gold">Sin riesgos.</span>
+            </h1>
+            <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg">
+              Un casino para divertirte con fichas ficticias. Empieza con blackjack contra la banca
+              y, más adelante, póker contra NPCs y más juegos.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link
+                href="/blackjack"
+                className="inline-flex items-center rounded-xl bg-gold px-5 py-3 text-sm font-bold text-[#1a1408] transition hover:bg-gold-soft"
+              >
+                Jugar al Blackjack
+              </Link>
+              <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-muted">
+                <Image src="/FichaUniversal.png" alt="" width={20} height={20} className="h-5 w-5" />
+                1.000 fichas iniciales
+              </span>
+            </div>
+          </div>
+          <div className="relative mx-auto hidden w-full max-w-md lg:block">
+            <div className="absolute inset-0 rounded-full bg-gold/10 blur-3xl" />
+            <Image
+              src="/FichaUniversal.png"
+              alt="Ficha All In"
+              width={560}
+              height={560}
+              priority
+              className="relative mx-auto h-auto w-full max-w-[420px] drop-shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
+            />
+          </div>
         </div>
 
-        <div className="mt-12">
+        <div className="mt-14">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-muted">Juegos</h2>
           </div>
@@ -106,7 +132,10 @@ export default function Home() {
 
         <div className="mt-14 grid gap-4 rounded-2xl border border-white/8 bg-panel/30 p-5 sm:grid-cols-3">
           <div className="px-2">
-            <div className="text-2xl font-bold text-gold">1.000</div>
+            <div className="flex items-center gap-2 text-2xl font-bold text-gold">
+              <Image src="/FichaUniversal.png" alt="" width={28} height={28} className="h-7 w-7" />
+              1.000
+            </div>
             <div className="mt-1 text-sm text-muted">Fichas iniciales gratis</div>
           </div>
           <div className="px-2 sm:border-l sm:border-white/8">
@@ -115,7 +144,7 @@ export default function Home() {
           </div>
           <div className="px-2 sm:border-l sm:border-white/8">
             <div className="text-2xl font-bold text-white">Local</div>
-            <div className="mt-1 text-sm text-muted">Tu saldo se guarda en tu navegador</div>
+            <div className="mt-1 text-sm text-muted">Tu saldo se guarda en tu cuenta local</div>
           </div>
         </div>
       </main>

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,6 +15,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "All In — Casino de entretenimiento",
   description: "Casino virtual con dinero ficticio. Solo para divertirse.",
+  icons: {
+    icon: "/FichaUniversal.png",
+    apple: "/FichaUniversal.png",
+  },
 };
 
 export default function RootLayout({

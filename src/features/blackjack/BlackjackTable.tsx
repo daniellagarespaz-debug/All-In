@@ -1,7 +1,7 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
-import Link from "next/link";
+import Image from "next/image";
 import { CardView, EmptyCardSlot } from "@/components/CardView";
 import { LogoMark } from "@/components/Logo";
 import { handValue } from "@/engine/blackjack/rules";
@@ -16,7 +16,14 @@ import {
   getHistory,
 } from "@/app/actions/blackjack";
 
-const CHIPS = [10, 25, 50, 100, 250];
+const CHIPS = [
+  { value: 10, img: "/Ficha10.png" },
+  { value: 25, img: "/Ficha25.png" },
+  { value: 50, img: "/Ficha50.png" },
+  { value: 100, img: "/Ficha100.png" },
+  { value: 250, img: "/Ficha250.png" },
+] as const;
+
 const START_BALANCE = 1000;
 
 type HistoryItem = {
@@ -177,7 +184,7 @@ export function BlackjackTable() {
     if (!canBet) return;
     setBetAmount((b) => Math.min(b + v, game.balance));
   }
-  function clearBet() { setBetAmount(CHIPS[0]); }
+  function clearBet() { setBetAmount(CHIPS[0].value); }
 
   const resultColor =
     game.result === "win" || game.result === "blackjack"
@@ -190,15 +197,19 @@ export function BlackjackTable() {
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <Link href="/" className="transition hover:opacity-90"><LogoMark /></Link>
+          <LogoMark />
           <span className="hidden sm:inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
             Dinero ficticio · Solo entretenimiento
           </span>
         </div>
         <div className="flex items-center gap-3">
-          <div className="rounded-xl border border-gold/30 bg-gold/10 px-4 py-2 text-right">
-            <div className="text-[10px] uppercase tracking-[0.2em] text-gold-soft/80">Saldo</div>
-            <div className="text-lg font-bold text-gold">{formatChips(game.balance)} <span className="text-sm font-medium text-gold-soft">fichas</span></div>
+          <div className="flex items-center gap-3 rounded-xl border border-gold/30 bg-gold/10 px-4 py-2">
+            <Image src="/FichaUniversal.png" alt="Ficha" width={40} height={40} className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]" />
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-gold-soft/80">Saldo</div>
+              <div className="text-lg font-bold text-gold leading-tight">{formatChips(game.balance)}</div>
+              <div className="text-[11px] font-medium text-gold-soft">fichas</div>
+            </div>
           </div>
           <button
             onClick={onRecharge}
@@ -241,8 +252,9 @@ export function BlackjackTable() {
 
             <div className="flex flex-col items-center gap-2 py-2 text-center">
               {game.bet > 0 && (
-                <div className="rounded-full border border-gold/30 bg-black/25 px-4 py-1.5 text-sm text-gold-soft">
-                  Apuesta: <span className="font-semibold text-gold">{formatChips(game.bet)}</span> fichas
+                <div className="flex items-center gap-2 rounded-full border border-gold/30 bg-black/25 px-4 py-1.5 text-sm text-gold-soft">
+                  <Image src="/FichaUniversal.png" alt="" width={20} height={20} className="h-5 w-5" />
+                  <span>Apuesta: <span className="font-semibold text-gold">{formatChips(game.bet)}</span></span>
                 </div>
               )}
               <p className={`text-base sm:text-lg font-medium ${canNext ? resultColor : "text-emerald-50"}`}>
@@ -285,29 +297,36 @@ export function BlackjackTable() {
         <aside className="flex flex-col gap-4">
           <div className="rounded-2xl border border-white/10 bg-panel p-5">
             <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-muted">Apuesta</h2>
-            <div className="mt-4 flex items-end justify-between">
-              <span className="text-3xl font-bold text-white">{formatChips(canBet ? betAmount : game.bet)}</span>
-              <span className="text-sm text-muted">fichas</span>
+            <div className="mt-4 flex items-center gap-3">
+              <Image src="/FichaUniversal.png" alt="" width={44} height={44} className="h-11 w-11" />
+              <div>
+                <span className="text-3xl font-bold text-white">{formatChips(canBet ? betAmount : game.bet)}</span>
+                <span className="ml-2 text-sm text-muted">fichas</span>
+              </div>
             </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {CHIPS.map((v) => (
+            <div className="mt-4 flex flex-wrap gap-3">
+              {CHIPS.map((chip) => (
                 <button
-                  key={v}
-                  onClick={() => addChip(v)}
+                  key={chip.value}
+                  onClick={() => addChip(chip.value)}
                   disabled={!canBet}
-                  className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1.5 text-sm font-semibold text-gold transition hover:bg-gold/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="group relative rounded-full transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
+                  title={`Añadir ${chip.value}`}
                 >
-                  +{v}
+                  <Image src={chip.img} alt={`+${chip.value}`} width={64} height={64} className="h-14 w-14 sm:h-16 sm:w-16 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)]" />
+                  <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white/90">
+                    +{chip.value}
+                  </span>
                 </button>
               ))}
-              <button
-                onClick={clearBet}
-                disabled={!canBet}
-                className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-muted transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Limpiar
-              </button>
             </div>
+            <button
+              onClick={clearBet}
+              disabled={!canBet}
+              className="mt-3 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-muted transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Limpiar apuesta
+            </button>
 
             <div className="mt-5 flex flex-col gap-2">
               {canBet && (
@@ -363,7 +382,10 @@ export function BlackjackTable() {
               <ul className="mt-3 space-y-2">
                 {history.map((h) => (
                   <li key={h.id} className="flex items-center justify-between gap-3 text-xs">
-                    <span className="text-muted">{formatChips(h.bet)} fichas</span>
+                    <span className="inline-flex items-center gap-1.5 text-muted">
+                      <Image src="/FichaUniversal.png" alt="" width={14} height={14} className="h-3.5 w-3.5" />
+                      {formatChips(h.bet)}
+                    </span>
                     <span className={
                       h.result === "win" || h.result === "blackjack" ? "text-emerald-300" :
                       h.result === "lose" ? "text-rose-300" : "text-white/70"
