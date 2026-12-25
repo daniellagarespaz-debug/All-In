@@ -41,3 +41,117 @@ body {
     radial-gradient(ellipse 60% 40% at 80% 0%, rgba(15, 106, 74, 0.25), transparent 60%),
     linear-gradient(180deg, #0b1220 0%, #0a101a 100%);
 }
+
+@keyframes deal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.92) rotate(-3deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  65% {
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes chip-tap {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.9) rotate(-6deg);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+}
+
+@keyframes felt-glow {
+  0%,
+  100% {
+    box-shadow: inset 0 0 60px rgba(242, 193, 78, 0.04);
+  }
+  50% {
+    box-shadow: inset 0 0 90px rgba(242, 193, 78, 0.14);
+  }
+}
+
+@keyframes sheen {
+  from {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  to {
+    transform: translateX(220%) skewX(-20deg);
+  }
+}
+
+.animate-deal {
+  animation: deal-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-pop {
+  animation: pop-in 280ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+.animate-chip-tap:active {
+  animation: chip-tap 220ms ease-out;
+}
+
+.animate-float-up {
+  animation: float-up 1600ms ease-out forwards;
+}
+
+.felt-glow-win {
+  animation: felt-glow 1.8s ease-in-out infinite;
+}
+
+.table-sheen::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.06) 50%, transparent 65%);
+  animation: sheen 6s ease-in-out infinite;
+}
+
+.active-hand-glow {
+  box-shadow: 0 0 0 2px rgba(242, 193, 78, 0.7), 0 0 28px rgba(242, 193, 78, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-deal,
+  .animate-pop,
+  .animate-chip-tap,
+  .animate-float-up,
+  .felt-glow-win,
+  .table-sheen::after {
+    animation: none !important;
+  }
+}

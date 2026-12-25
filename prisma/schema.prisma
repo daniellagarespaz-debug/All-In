@@ -8,13 +8,15 @@ datasource db {
 }
 
 model Player {
-  id        String        @id @default(cuid())
-  name      String        @default("Jugador")
-  balance   Int           @default(1000)
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
-  sessions  GameSession[]
-  txs       Transaction[]
+  id           String        @id @default(cuid())
+  name         String        @default("Jugador")
+  username     String?       @unique
+  passwordHash String?
+  balance      Int           @default(1000)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  sessions     GameSession[]
+  txs          Transaction[]
 }
 
 model GameSession {

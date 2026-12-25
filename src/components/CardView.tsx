@@ -26,10 +26,13 @@ export function CardView({
   return (
     <div
       className="relative h-[112px] w-[78px] sm:h-[128px] sm:w-[90px] select-none [perspective:600px]"
-      style={{ animation: `deal 280ms ease-out ${delay}ms both` }}
+      style={{ animation: `deal-in 280ms ease-out ${delay}ms both` }}
     >
       <div
-        className={`relative h-full w-full rounded-xl border shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-transform duration-300 ${
+        key={faceDown ? "down" : "up"}
+        className={`relative h-full w-full rounded-xl border shadow-[0_8px_24px_rgba(0,0,0,0.35)] ${
+          faceDown ? "" : "animate-pop"
+        } ${
           faceDown
             ? "border-[#2a4a7a] bg-[#162a4a]"
             : "border-[#d7dbe3] bg-[#fafaf7]"

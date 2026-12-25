@@ -1,19 +1,25 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import Image from "next/image";
 import { CardView, EmptyCardSlot } from "@/components/CardView";
 import { LogoMark } from "@/components/Logo";
+import { AuthPanel } from "@/components/AuthPanel";
 import { handValue } from "@/engine/blackjack/rules";
-import type { PublicGameState } from "@/app/actions/blackjack";
+import type { PublicGameState, HistoryItem, TransactionItem } from "@/app/actions/blackjack";
 import {
   getMe,
   getActiveHand,
   startHand,
   hitHand,
   standHand,
+  doubleHand,
+  splitHand,
+  surrenderHand,
+  insuranceHand,
   recharge as rechargeAction,
   getHistory,
+  getTransactions,
 } from "@/app/actions/blackjack";
 
 const CHIPS = [
@@ -22,17 +28,14 @@ const CHIPS = [
   { value: 50, img: "/Ficha50.png" },
   { value: 100, img: "/Ficha100.png" },
   { value: 250, img: "/Ficha250.png" },
+  { value: 500, img: "/Ficha500.png" },
+  { value: 1000, img: "/Ficha1000.png" },
 ] as const;
 
 const START_BALANCE = 1000;
-
-type HistoryItem = {
-  id: string;
-  bet: number;
-  result: string | null;
-  payout: number;
-  createdAt: string;
-};
+const RESCUE_BALANCE = 100;
+const MAX_BET = 1000;
+const MIN_BET = 10;
 
 function formatChips(n: number) {
   return n.toLocaleString("es-ES");
@@ -40,7 +43,8 @@ function formatChips(n: number) {
 
 function emptyState(balance = START_BALANCE): PublicGameState {
   return {
-    playerCards: [],
+    hands: [],
+    activeHand: 0,
     dealerCards: [],
     bet: 0,
     balance,
@@ -48,6 +52,12 @@ function emptyState(balance = START_BALANCE): PublicGameState {
     result: null,
     message: "Cargando...",
     sessionId: null,
+    canDouble: false,
+    canSplit: false,
+    canSurrender: false,
+    insurancePending: false,
+    insuranceBet: 0,
+    netPayout: 0,
   };
 }
 
@@ -56,7 +66,20 @@ function resultLabel(r: string | null) {
   if (r === "win") return "Ganada";
   if (r === "lose") return "Perdida";
   if (r === "push") return "Empate";
+  if (r === "surrender") return "Rendida";
   return "-";
+}
+
+function resultBadgeClass(r: string | null) {
+  if (r === "win" || r === "blackjack") return "bg-emerald-400/20 text-emerald-200";
+  if (r === "lose" || r === "surrender") return "bg-rose-400/20 text-rose-200";
+  return "bg-white/10 text-white/80";
+}
+
+function resultTextClass(r: string | null) {
+  if (r === "win" || r === "blackjack") return "text-emerald-300";
+  if (r === "lose" || r === "surrender") return "text-rose-300";
+  return "text-gold-soft";
 }
 
 export function BlackjackTable() {
@@ -65,133 +88,184 @@ export function BlackjackTable() {
   const [ready, setReady] = useState(false);
   const [pending, startTransition] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [txs, setTxs] = useState<TransactionItem[]>([]);
+  const [accountName, setAccountName] = useState<string | null>(null);
+  const [dealKey, setDealKey] = useState(0);
 
-  async function refreshHistory() {
+  async function refreshLists() {
     try {
-      const h = await getHistory(8);
+      const [h, t] = await Promise.all([getHistory(8), getTransactions(8)]);
       setHistory(h);
+      setTxs(t);
     } catch {
       // ignore
     }
   }
 
+  async function load() {
+    try {
+      const me = await getMe();
+      setAccountName(me.username ?? null);
+      const active = await getActiveHand();
+      if (active) {
+        setGame(active);
+      } else {
+        setGame({
+          ...emptyState(me.balance),
+          balance: me.balance,
+          message:
+            me.balance >= MIN_BET
+              ? "Elige tu apuesta para empezar."
+              : "Sin saldo. Usa la recarga de rescate para seguir jugando.",
+        });
+      }
+      await refreshLists();
+    } catch {
+      setGame((g) => ({ ...g, message: "Error al cargar la partida. Recarga la página." }));
+    } finally {
+      setReady(true);
+    }
+  }
+
   useEffect(() => {
+    let mounted = true;
     (async () => {
       try {
         const me = await getMe();
+        if (!mounted) return;
+        setAccountName(me.username ?? null);
         const active = await getActiveHand();
+        if (!mounted) return;
         if (active) {
           setGame(active);
         } else {
           setGame({
             ...emptyState(me.balance),
             balance: me.balance,
-            message: me.balance > 0 ? "Elige tu apuesta para empezar." : "Sin saldo. Recarga para seguir jugando.",
+            message:
+              me.balance >= MIN_BET
+                ? "Elige tu apuesta para empezar."
+                : "Sin saldo. Usa la recarga de rescate para seguir jugando.",
           });
         }
-        await refreshHistory();
+        const [h, t] = await Promise.all([getHistory(8), getTransactions(8)]);
+        if (mounted) {
+          setHistory(h);
+          setTxs(t);
+        }
       } catch {
-        setGame((g) => ({ ...g, message: "Error al cargar la partida. Recarga la página." }));
+        if (mounted) setGame((g) => ({ ...g, message: "Error al cargar la partida. Recarga la página." }));
       } finally {
-        setReady(true);
+        if (mounted) setReady(true);
       }
     })();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  const playerValue = useMemo(() => (game.playerCards.length ? handValue(game.playerCards) : null), [game.playerCards]);
   const dealerValue = useMemo(() => {
     if (!game.dealerCards.length) return null;
-    const visible = game.phase === "playerTurn" ? game.dealerCards.filter((c) => c.faceUp !== false) : game.dealerCards;
+    const visible =
+      game.phase === "playerTurn" || game.phase === "insurance"
+        ? game.dealerCards.filter((c) => c.faceUp !== false)
+        : game.dealerCards;
     return handValue(visible);
   }, [game.dealerCards, game.phase]);
 
-  const canBet = ready && !pending && game.phase === "betting" && game.balance > 0;
+  const canBet = ready && !pending && game.phase === "betting" && game.balance >= MIN_BET;
   const canAct = ready && !pending && game.phase === "playerTurn" && !!game.sessionId;
+  const canInsurance = ready && !pending && game.phase === "insurance" && !!game.sessionId;
   const canNext = ready && !pending && game.phase === "settled";
+  const needsRecharge = ready && !pending && game.balance < START_BALANCE;
+
+  function runAction(fn: () => Promise<PublicGameState>, animateDeal = false) {
+    startTransition(async () => {
+      try {
+        const next = await fn();
+        setGame(next);
+        if (animateDeal) setDealKey((k) => k + 1);
+        if (next.phase === "settled") await refreshLists();
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : "Error al procesar la jugada.";
+        setGame((g) => ({ ...g, message: msg }));
+      }
+    });
+  }
 
   function onDeal() {
-    const amount = Math.min(betAmount, game.balance);
-    startTransition(async () => {
-      try {
-        const next = await startHand(amount);
-        setGame(next);
-        if (next.phase === "settled") await refreshHistory();
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "Apuesta no válida.";
-        setGame((g) => ({ ...g, message: msg }));
-      }
-    });
+    const amount = Math.min(betAmount, game.balance, MAX_BET);
+    runAction(() => startHand(amount), true);
   }
-
   function onHit() {
-    if (!game.sessionId) return;
-    startTransition(async () => {
-      try {
-        const next = await hitHand(game.sessionId!);
-        setGame(next);
-        if (next.phase === "settled") await refreshHistory();
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "Error";
-        setGame((g) => ({ ...g, message: msg }));
-      }
-    });
+    if (game.sessionId) runAction(() => hitHand(game.sessionId!), true);
   }
-
   function onStand() {
-    if (!game.sessionId) return;
-    startTransition(async () => {
-      try {
-        const next = await standHand(game.sessionId!);
-        setGame(next);
-        if (next.phase === "settled") await refreshHistory();
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "Error";
-        setGame((g) => ({ ...g, message: msg }));
-      }
-    });
+    if (game.sessionId) runAction(() => standHand(game.sessionId!));
   }
-
+  function onDouble() {
+    if (game.sessionId) runAction(() => doubleHand(game.sessionId!), true);
+  }
+  function onSplit() {
+    if (game.sessionId) runAction(() => splitHand(game.sessionId!), true);
+  }
+  function onSurrender() {
+    if (game.sessionId) runAction(() => surrenderHand(game.sessionId!));
+  }
+  function onInsurance(take: boolean) {
+    if (game.sessionId) runAction(() => insuranceHand(game.sessionId!, take));
+  }
   function onNewRound() {
     setGame((g) => ({
       ...g,
-      playerCards: [],
+      hands: [],
+      activeHand: 0,
       dealerCards: [],
       bet: 0,
       phase: "betting",
       result: null,
       sessionId: null,
-      message: g.balance > 0 ? "Elige tu apuesta para la siguiente mano." : "Sin saldo. Recarga para seguir jugando.",
+      canDouble: false,
+      canSplit: false,
+      canSurrender: false,
+      insurancePending: false,
+      insuranceBet: 0,
+      netPayout: 0,
+      message:
+        g.balance >= MIN_BET
+          ? "Elige tu apuesta para la siguiente mano."
+          : "Sin saldo. Usa la recarga de rescate para seguir jugando.",
     }));
   }
-
   function onRecharge() {
     startTransition(async () => {
       try {
         const res = await rechargeAction();
-        setGame({
+        setGame(() => ({
           ...emptyState(res.balance),
-          balance: res.balance,
-          message: "Saldo recargado. ¡A jugar!",
-        });
-        await refreshHistory();
-      } catch {
-        setGame((g) => ({ ...g, message: "No se pudo recargar el saldo." }));
+          message:
+            res.amount <= RESCUE_BALANCE
+              ? `Recarga de rescate: +${res.amount} fichas. ¡A jugar!`
+              : "Saldo recargado. ¡A jugar!",
+        }));
+        setBetAmount((b) => Math.min(b, res.balance, MAX_BET));
+        await refreshLists();
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : "No se pudo recargar el saldo.";
+        setGame((g) => ({ ...g, message: msg }));
       }
     });
   }
 
   function addChip(v: number) {
     if (!canBet) return;
-    setBetAmount((b) => Math.min(b + v, game.balance));
+    setBetAmount((b) => Math.min(b + v, game.balance, MAX_BET));
   }
-  function clearBet() { setBetAmount(CHIPS[0].value); }
+  function clearBet() { setBetAmount(MIN_BET); }
+  function halfBet() { if (canBet) setBetAmount(Math.max(MIN_BET, Math.min(Math.floor(game.balance / 2), MAX_BET))); }
+  function allIn() { if (canBet) setBetAmount(Math.min(game.balance, MAX_BET)); }
 
-  const resultColor =
-    game.result === "win" || game.result === "blackjack"
-      ? "text-emerald-300"
-      : game.result === "lose"
-      ? "text-rose-300"
-      : "text-gold-soft";
+  const insuranceCost = Math.floor((game.hands[0]?.bet ?? 0) / 2);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
@@ -202,38 +276,58 @@ export function BlackjackTable() {
             Dinero ficticio · Solo entretenimiento
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-3 rounded-xl border border-gold/30 bg-gold/10 px-4 py-2">
-            <Image src="/FichaUniversal.png" alt="Ficha" width={40} height={40} className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]" />
+            <Image
+              src="/FichaUniversal.png"
+              alt="Ficha"
+              width={40}
+              height={40}
+              className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]"
+            />
             <div className="text-right">
               <div className="text-[10px] uppercase tracking-[0.2em] text-gold-soft/80">Saldo</div>
-              <div className="text-lg font-bold text-gold leading-tight">{formatChips(game.balance)}</div>
-              <div className="text-[11px] font-medium text-gold-soft">fichas</div>
+              <div key={game.balance} className="animate-pop text-lg font-bold leading-tight text-gold">
+                {formatChips(game.balance)}
+              </div>
+              <div className="text-[11px] font-medium text-gold-soft">
+                fichas {accountName ? `· ${accountName}` : "· invitado"}
+              </div>
             </div>
           </div>
-          <button
-            onClick={onRecharge}
-            disabled={pending}
-            className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-muted transition hover:bg-white/10 hover:text-white disabled:opacity-50"
-            title="Recargar saldo ficticio"
-          >
-            Recargar
-          </button>
+          {needsRecharge && (
+            <button
+              onClick={onRecharge}
+              disabled={pending}
+              className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+              title="Recargar saldo ficticio"
+            >
+              {game.balance <= 0 ? `Rescate +${RESCUE_BALANCE}` : "Recargar"}
+            </button>
+          )}
+          <AuthPanel onChange={() => { void load(); }} />
         </div>
       </header>
 
       <main className="grid flex-1 gap-5 lg:grid-cols-[1fr_320px]">
-        <section className="relative overflow-hidden rounded-3xl border border-emerald-900/60 bg-[radial-gradient(ellipse_90%_70%_at_50%_30%,#1a7a58_0%,#0f5a40_45%,#0a3f2e_100%)] p-5 sm:p-8 shadow-[0_20px_60px_rgba(0,0,0,0.4)]">
+        <section className="table-sheen relative overflow-hidden rounded-3xl border border-emerald-900/60 bg-[radial-gradient(ellipse_90%_70%_at_50%_30%,#1a7a58_0%,#0f5a40_45%,#0a3f2e_100%)] p-5 shadow-[0_20px_60px_rgba(0,0,0,0.4)] sm:p-8">
           <div className="pointer-events-none absolute inset-0 rounded-3xl ring-1 ring-inset ring-white/10" />
           <div className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+          <div className="pointer-events-none absolute -left-10 -top-10 h-40 w-40 rounded-full bg-emerald-300/10 blur-2xl" />
+          <div className="pointer-events-none absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-black/20 blur-2xl" />
+          {canNext && (game.result === "win" || game.result === "blackjack") && (
+            <div className="felt-glow-win pointer-events-none absolute inset-0 rounded-3xl" />
+          )}
 
-          <div className="relative flex min-h-[420px] flex-col justify-between gap-8">
+          <div className="relative flex min-h-[440px] flex-col justify-between gap-6">
+            {/* Banca */}
             <div className="flex flex-col items-center gap-3">
               <div className="flex items-center gap-3">
                 <span className="text-sm font-medium tracking-wide text-emerald-100/80">Banca</span>
                 {dealerValue && game.dealerCards.length > 0 && (
-                  <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-sm font-semibold text-white">
-                    {dealerValue.total}{game.phase === "playerTurn" ? " + ?" : ""}
+                  <span className="animate-pop rounded-full bg-black/25 px-2.5 py-0.5 text-sm font-semibold text-white">
+                    {dealerValue.total}
+                    {(game.phase === "playerTurn" || game.phase === "insurance") ? " + ?" : ""}
                   </span>
                 )}
               </div>
@@ -241,55 +335,128 @@ export function BlackjackTable() {
                 {game.dealerCards.length === 0 ? (
                   <><EmptyCardSlot /><EmptyCardSlot /></>
                 ) : (
-                  game.dealerCards.map((c, i) => (
-                    <div key={i} style={{ marginLeft: i === 0 ? 0 : -18 }}>
-                      <CardView card={c} hidden={c.faceUp === false} delay={i * 120} />
+                  game.dealerCards.map((card, i) => (
+                    <div
+                      key={`${dealKey}-d-${i}-${card.rank}-${card.suit}`}
+                      className="animate-deal"
+                      style={{ marginLeft: i === 0 ? 0 : -18 }}
+                    >
+                      <CardView card={card} hidden={card.faceUp === false} delay={i * 120} />
                     </div>
                   ))
                 )}
               </div>
             </div>
 
-            <div className="flex flex-col items-center gap-2 py-2 text-center">
+            {/* Centro: seguro, mensaje y resultado */}
+            <div className="flex flex-col items-center gap-2 py-1 text-center">
               {game.bet > 0 && (
                 <div className="flex items-center gap-2 rounded-full border border-gold/30 bg-black/25 px-4 py-1.5 text-sm text-gold-soft">
                   <Image src="/FichaUniversal.png" alt="" width={20} height={20} className="h-5 w-5" />
-                  <span>Apuesta: <span className="font-semibold text-gold">{formatChips(game.bet)}</span></span>
+                  <span>Apuesta total: <span className="font-semibold text-gold">{formatChips(game.bet)}</span></span>
                 </div>
               )}
-              <p className={`text-base sm:text-lg font-medium ${canNext ? resultColor : "text-emerald-50"}`}>
+              {canInsurance && (
+                <div className="animate-pop mt-1 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-gold/40 bg-black/35 p-3">
+                  <span className="text-sm font-semibold text-gold-soft">¿Seguro contra Blackjack?</span>
+                  <button
+                    onClick={() => onInsurance(true)}
+                    disabled={insuranceCost > game.balance}
+                    className="rounded-lg bg-gold px-3 py-1.5 text-xs font-bold text-[#1a1408] transition hover:bg-gold-soft disabled:opacity-40"
+                  >
+                    Sí ({insuranceCost})
+                  </button>
+                  <button
+                    onClick={() => onInsurance(false)}
+                    className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
+                  >
+                    No
+                  </button>
+                </div>
+              )}
+              <p className={`min-h-[28px] text-base font-medium sm:text-lg ${canNext ? resultTextClass(game.result) : "text-emerald-50"}`}>
                 {pending ? "Procesando..." : game.message}
               </p>
               {canNext && game.result && (
-                <span className={`mt-1 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${
-                  game.result === "win" || game.result === "blackjack" ? "bg-emerald-400/20 text-emerald-200" :
-                  game.result === "lose" ? "bg-rose-400/20 text-rose-200" : "bg-white/10 text-white/80"
-                }`}>
-                  {game.result === "blackjack" ? "Blackjack" : game.result === "win" ? "Ganaste" : game.result === "lose" ? "Perdiste" : "Empate"}
-                </span>
+                <div key={`${game.sessionId}-${game.balance}`} className="relative flex items-center gap-2">
+                  <span className={`animate-pop rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${resultBadgeClass(game.result)}`}>
+                    {resultLabel(game.result)}
+                    {game.netPayout !== 0 ? ` · ${game.netPayout > 0 ? "+" : ""}${game.netPayout}` : ""}
+                  </span>
+                  {game.netPayout !== 0 && (
+                    <span
+                      className={`animate-float-up pointer-events-none absolute -top-2 text-sm font-bold ${
+                        game.netPayout > 0 ? "text-emerald-300" : "text-rose-300"
+                      }`}
+                    >
+                      {game.netPayout > 0 ? "+" : ""}{game.netPayout} fichas
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 
-            <div className="flex flex-col items-center gap-3">
-              <div className="flex min-h-[128px] items-center gap-3">
-                {game.playerCards.length === 0 ? (
-                  <><EmptyCardSlot /><EmptyCardSlot /></>
-                ) : (
-                  game.playerCards.map((c, i) => (
-                    <div key={i} style={{ marginLeft: i === 0 ? 0 : -18 }}>
-                      <CardView card={c} delay={i * 120} />
+            {/* Manos del jugador */}
+            <div className="flex flex-wrap items-end justify-center gap-4">
+              {game.hands.length === 0 ? (
+                <div className="flex flex-col items-center gap-3">
+                  <div className="flex min-h-[128px] items-center gap-3">
+                    <EmptyCardSlot /><EmptyCardSlot />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium tracking-wide text-emerald-100/80">Tú</span>
+                  </div>
+                </div>
+              ) : (
+                game.hands.map((h, hi) => {
+                  const hv = handValue(h.cards);
+                  const isActive = game.phase === "playerTurn" && hi === game.activeHand;
+                  return (
+                    <div
+                      key={`${dealKey}-hand-${hi}`}
+                      className={`flex flex-col items-center gap-2 rounded-2xl p-3 transition-all ${
+                        isActive ? "active-hand-glow bg-white/8" : "bg-black/10 opacity-90"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {game.hands.length > 1 && (
+                          <span className="rounded-full bg-black/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-100/80">
+                            Mano {hi + 1}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 rounded-full border border-gold/25 bg-black/25 px-2 py-0.5 text-[11px] font-semibold text-gold-soft">
+                          <Image src="/FichaUniversal.png" alt="" width={13} height={13} className="h-3.5 w-3.5" />
+                          {formatChips(h.bet)}
+                        </span>
+                        {h.result && (
+                          <span className={`animate-pop rounded-full px-2 py-0.5 text-[11px] font-bold ${resultBadgeClass(h.result)}`}>
+                            {resultLabel(h.result)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex min-h-[128px] items-center gap-3">
+                        {h.cards.map((card, ci) => (
+                          <div
+                            key={`${dealKey}-p-${hi}-${ci}-${card.rank}-${card.suit}`}
+                            className="animate-deal"
+                            style={{ marginLeft: ci === 0 ? 0 : -18 }}
+                          >
+                            <CardView card={card} delay={(hi * 2 + ci) * 100} />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-sm font-medium tracking-wide text-emerald-100/80">
+                          {isActive ? "Tu turno" : "Tú"}
+                        </span>
+                        <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-sm font-semibold text-white">
+                          {hv.total}{hv.soft ? " (suave)" : ""}{hv.bust ? " · pasada" : ""}
+                        </span>
+                      </div>
                     </div>
-                  ))
-                )}
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-medium tracking-wide text-emerald-100/80">Tú</span>
-                {playerValue && (
-                  <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-sm font-semibold text-white">
-                    {playerValue.total}{playerValue.soft ? " (suave)" : ""}
-                  </span>
-                )}
-              </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </section>
@@ -300,75 +467,109 @@ export function BlackjackTable() {
             <div className="mt-4 flex items-center gap-3">
               <Image src="/FichaUniversal.png" alt="" width={44} height={44} className="h-11 w-11" />
               <div>
-                <span className="text-3xl font-bold text-white">{formatChips(canBet ? betAmount : game.bet)}</span>
+                <span key={betAmount} className="animate-pop text-3xl font-bold text-white">
+                  {formatChips(canBet ? betAmount : game.bet)}
+                </span>
                 <span className="ml-2 text-sm text-muted">fichas</span>
               </div>
             </div>
-            <div className="mt-4 flex flex-wrap gap-3">
+            <div className="mt-4 flex flex-wrap gap-2.5">
               {CHIPS.map((chip) => (
                 <button
                   key={chip.value}
                   onClick={() => addChip(chip.value)}
                   disabled={!canBet}
-                  className="group relative rounded-full transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
+                  className="animate-chip-tap group relative rounded-full transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
                   title={`Añadir ${chip.value}`}
                 >
-                  <Image src={chip.img} alt={`+${chip.value}`} width={64} height={64} className="h-14 w-14 sm:h-16 sm:w-16 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)]" />
+                  <Image
+                    src={chip.img}
+                    alt={`+${chip.value}`}
+                    width={60}
+                    height={60}
+                    className="h-12 w-12 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)] sm:h-14 sm:w-14"
+                  />
                   <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white/90">
                     +{chip.value}
                   </span>
                 </button>
               ))}
             </div>
-            <button
-              onClick={clearBet}
-              disabled={!canBet}
-              className="mt-3 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-muted transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Limpiar apuesta
-            </button>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button onClick={clearBet} disabled={!canBet} className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-40">Limpiar</button>
+              <button onClick={halfBet} disabled={!canBet} className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-40">1/2</button>
+              <button onClick={allIn} disabled={!canBet} className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1.5 text-xs font-semibold text-gold transition hover:bg-gold/20 disabled:opacity-40">All-in</button>
+            </div>
 
             <div className="mt-5 flex flex-col gap-2">
               {canBet && (
                 <button
                   onClick={onDeal}
-                  disabled={game.balance <= 0 || pending}
-                  className="w-full rounded-xl bg-gold px-4 py-3 text-base font-bold text-[#1a1408] transition hover:bg-gold-soft disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={pending}
+                  className="w-full rounded-xl bg-gold px-4 py-3 text-base font-bold text-[#1a1408] transition hover:bg-gold-soft disabled:opacity-40"
                 >
                   Repartir
                 </button>
               )}
-              {canAct && (
+              {canInsurance && (
                 <div className="grid grid-cols-2 gap-2">
                   <button
-                    onClick={onHit}
-                    className="rounded-xl bg-white px-4 py-3 text-base font-bold text-[#111827] transition hover:bg-gray-100"
+                    onClick={() => onInsurance(true)}
+                    disabled={insuranceCost > game.balance}
+                    className="rounded-xl bg-gold px-3 py-2.5 text-sm font-bold text-[#1a1408] transition hover:bg-gold-soft disabled:opacity-40"
                   >
-                    Pedir
+                    Seguro ({insuranceCost})
                   </button>
                   <button
-                    onClick={onStand}
-                    className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-base font-bold text-white transition hover:bg-white/15"
+                    onClick={() => onInsurance(false)}
+                    className="rounded-xl border border-white/15 bg-white/10 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-white/15"
                   >
-                    Plantarse
+                    Sin seguro
                   </button>
                 </div>
               )}
+              {canAct && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button onClick={onHit} className="rounded-xl bg-white px-3 py-3 text-sm font-bold text-[#111827] transition hover:bg-gray-100">Pedir</button>
+                    <button onClick={onStand} className="rounded-xl border border-white/15 bg-white/10 px-3 py-3 text-sm font-bold text-white transition hover:bg-white/15">Plantarse</button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      onClick={onDouble}
+                      disabled={!game.canDouble || game.balance < (game.hands[game.activeHand]?.bet ?? 0)}
+                      className="rounded-xl border border-gold/30 bg-gold/10 px-2 py-2 text-xs font-bold text-gold transition hover:bg-gold/20 disabled:opacity-35"
+                      title="Dobla la apuesta, recibe 1 carta y te plantas"
+                    >
+                      Doblar
+                    </button>
+                    <button
+                      onClick={onSplit}
+                      disabled={!game.canSplit}
+                      className="rounded-xl border border-sky-400/30 bg-sky-400/10 px-2 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-400/20 disabled:opacity-35"
+                      title="Divide un par en dos manos con la misma apuesta"
+                    >
+                      Dividir
+                    </button>
+                    <button
+                      onClick={onSurrender}
+                      disabled={!game.canSurrender}
+                      className="rounded-xl border border-rose-400/30 bg-rose-400/10 px-2 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-400/20 disabled:opacity-35"
+                      title="Ríndete y recupera la mitad de la apuesta"
+                    >
+                      Rendirse
+                    </button>
+                  </div>
+                </>
+              )}
               {canNext && (
-                <button
-                  onClick={onNewRound}
-                  className="w-full rounded-xl bg-gold px-4 py-3 text-base font-bold text-[#1a1408] transition hover:bg-gold-soft"
-                >
+                <button onClick={onNewRound} className="w-full rounded-xl bg-gold px-4 py-3 text-base font-bold text-[#1a1408] transition hover:bg-gold-soft">
                   Nueva mano
                 </button>
               )}
-              {game.balance <= 0 && game.phase === "betting" && ready && (
-                <button
-                  onClick={onRecharge}
-                  disabled={pending}
-                  className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-base font-bold text-white transition hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  Recargar 1.000 fichas
+              {needsRecharge && (
+                <button onClick={onRecharge} disabled={pending} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-400 disabled:opacity-50">
+                  {game.balance <= 0 ? `Recarga de rescate (+${RESCUE_BALANCE})` : `Recargar hasta ${START_BALANCE}`}
                 </button>
               )}
             </div>
@@ -386,12 +587,7 @@ export function BlackjackTable() {
                       <Image src="/FichaUniversal.png" alt="" width={14} height={14} className="h-3.5 w-3.5" />
                       {formatChips(h.bet)}
                     </span>
-                    <span className={
-                      h.result === "win" || h.result === "blackjack" ? "text-emerald-300" :
-                      h.result === "lose" ? "text-rose-300" : "text-white/70"
-                    }>
-                      {resultLabel(h.result)}
-                    </span>
+                    <span className={resultTextClass(h.result)}>{resultLabel(h.result)}</span>
                     <span className={h.payout > 0 ? "text-emerald-300" : h.payout < 0 ? "text-rose-300" : "text-white/70"}>
                       {h.payout > 0 ? "+" : ""}{h.payout}
                     </span>
@@ -402,12 +598,32 @@ export function BlackjackTable() {
           </div>
 
           <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
-            <h3 className="font-semibold text-white/90">Cómo se juega</h3>
+            <h3 className="font-semibold text-white/90">Movimientos de fichas</h3>
+            {txs.length === 0 ? (
+              <p className="mt-3 text-muted/80">Sin movimientos todavía.</p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {txs.map((t) => (
+                  <li key={t.id} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="truncate text-muted">{t.note ?? t.type}</span>
+                    <span className={t.amount > 0 ? "shrink-0 font-semibold text-emerald-300" : "shrink-0 font-semibold text-rose-300"}>
+                      {t.amount > 0 ? "+" : ""}{formatChips(t.amount)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
+            <h3 className="font-semibold text-white/90">Opciones de blackjack</h3>
             <ul className="mt-3 space-y-2 list-disc pl-4 marker:text-gold/70">
-              <li>Acércate a 21 sin pasarte.</li>
-              <li>La banca pide hasta 17.</li>
-              <li>Blackjack paga 3 a 2.</li>
-              <li>Dinero ficticio: puedes recargar cuando quieras.</li>
+              <li>Acércate a 21 sin pasarte. La banca pide hasta 17.</li>
+              <li><span className="text-white/85">Doblar</span>: duplica la apuesta, recibes 1 carta y te plantas.</li>
+              <li><span className="text-white/85">Dividir</span>: separa un par en hasta 4 manos.</li>
+              <li><span className="text-white/85">Rendirse</span>: recuperas la mitad con 2 cartas.</li>
+              <li><span className="text-white/85">Seguro</span>: si la banca muestra un As, asegúrate por la mitad (paga 2:1).</li>
+              <li>Blackjack paga 3 a 2. Si llegas a 0, recarga de rescate de {RESCUE_BALANCE} fichas.</li>
             </ul>
           </div>
         </aside>
@@ -416,13 +632,6 @@ export function BlackjackTable() {
       <footer className="pb-2 text-center text-xs text-muted/70">
         All In — proyecto de entretenimiento. Sin dinero real.
       </footer>
-
-      <style jsx global>{`
-        @keyframes deal {
-          from { opacity: 0; transform: translateY(-14px) scale(0.96); }
-          to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-      `}</style>
     </div>
   );
 }

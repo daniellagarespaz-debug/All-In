@@ -3,6 +3,7 @@ import { prisma } from "./prisma";
 
 export const PLAYER_COOKIE = "allin_player_id";
 export const START_BALANCE = 1000;
+export const RESCUE_BALANCE = 100;
 
 export async function getOrCreatePlayer() {
   const cookieStore = await cookies();
@@ -14,10 +15,9 @@ export async function getOrCreatePlayer() {
   }
 
   const player = await prisma.player.create({
-    data: { name: "Jugador", balance: START_BALANCE },
+    data: { name: "Invitado", balance: START_BALANCE },
   });
 
-  // seed initial balance transaction
   await prisma.transaction.create({
     data: {
       playerId: player.id,
@@ -43,4 +43,19 @@ export async function getPlayerByCookie() {
   const id = cookieStore.get(PLAYER_COOKIE)?.value;
   if (!id) return null;
   return prisma.player.findUnique({ where: { id } });
+}
+
+export async function setPlayerCookie(playerId: string) {
+  const cookieStore = await cookies();
+  cookieStore.set(PLAYER_COOKIE, playerId, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
+  });
+}
+
+export async function clearPlayerCookie() {
+  const cookieStore = await cookies();
+  cookieStore.delete(PLAYER_COOKIE);
 }

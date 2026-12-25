@@ -1,6 +1,7 @@
-﻿import Image from "next/image";
+import Image from "next/image";
 import Link from "next/link";
 import { LogoMark } from "@/components/Logo";
+import { AuthPanel } from "@/components/AuthPanel";
 
 const games = [
   {
@@ -32,11 +33,14 @@ const games = [
 export default function Home() {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-6 sm:px-6">
-      <header className="flex items-center justify-between gap-4 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-4 py-2">
         <LogoMark />
-        <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
-          Dinero ficticio · Solo entretenimiento
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="hidden sm:inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
+            Dinero ficticio · Solo entretenimiento
+          </span>
+          <AuthPanel />
+        </div>
       </header>
 
       <main className="flex flex-1 flex-col justify-center py-10 sm:py-16">
