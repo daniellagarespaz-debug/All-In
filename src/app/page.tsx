@@ -1,7 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { LogoMark } from "@/components/Logo";
-import { AuthPanel } from "@/components/AuthPanel";
+import { AuthHeader } from "@/components/AuthHeader";
+import { getCurrentPlayer } from "@/lib/player";
 
 const games = [
   {
@@ -30,7 +32,12 @@ const games = [
   },
 ];
 
-export default function Home() {
+export const instant = false;
+
+export default async function Home() {
+  const player = await getCurrentPlayer();
+  if (!player) redirect("/login");
+
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4 py-2">
@@ -39,7 +46,7 @@ export default function Home() {
           <span className="hidden sm:inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
             Dinero ficticio · Solo entretenimiento
           </span>
-          <AuthPanel />
+          <AuthHeader username={player.username!} />
         </div>
       </header>
 
@@ -67,7 +74,7 @@ export default function Home() {
               </Link>
               <span className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-muted">
                 <Image src="/FichaUniversal.png" alt="" width={20} height={20} className="h-5 w-5" />
-                1.000 fichas iniciales
+                {player.balance.toLocaleString("es-ES")} fichas disponibles
               </span>
             </div>
           </div>

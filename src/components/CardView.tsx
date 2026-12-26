@@ -13,7 +13,6 @@ const SUIT_SYMBOL: Record<Card["suit"], string> = {
 export function CardView({
   card,
   hidden = false,
-  delay = 0,
 }: {
   card: Card;
   hidden?: boolean;
@@ -24,10 +23,7 @@ export function CardView({
   const symbol = SUIT_SYMBOL[card.suit];
 
   return (
-    <div
-      className="relative h-[112px] w-[78px] sm:h-[128px] sm:w-[90px] select-none [perspective:600px]"
-      style={{ animation: `deal-in 280ms ease-out ${delay}ms both` }}
-    >
+    <div className="relative h-[112px] w-[78px] select-none [perspective:600px] sm:h-[128px] sm:w-[90px]">
       <div
         key={faceDown ? "down" : "up"}
         className={`relative h-full w-full rounded-xl border shadow-[0_8px_24px_rgba(0,0,0,0.35)] ${

@@ -150,7 +150,21 @@ describe("blackjack game", () => {
     const g = createGame({ startingBalance: 100 });
     expect(() => placeBet(g, 5)).toThrow();
     expect(() => placeBet(g, 200)).toThrow();
-    expect(() => placeBet(g, 1001)).toThrow();
+  });
+
+  it("allows betting more than 1000 when the player has won enough chips", () => {
+    const betting = makeState({
+      phase: "betting",
+      hands: [],
+      activeHand: 0,
+      dealer: [],
+      balance: 2500,
+      shoe: shoeWith(c("10", "spades"), c("9", "clubs"), c("6", "hearts"), down("7")),
+    });
+    const g = placeBet(betting, 2000);
+    expect(g.bet).toBe(2000);
+    expect(g.balance).toBe(500);
+    expect(g.phase).toBe("playerTurn");
   });
 
   it("hit adds a card", () => {
@@ -348,6 +362,13 @@ describe("surrender", () => {
     expect(netPayout(after)).toBe(-25);
   });
 
+  it("refunds half the bet rounded down for odd bets", () => {
+    const state = makeState({ hands: [hand([c("10"), c("6")], 25)], balance: 975, totalWagered: 25 });
+    const after = surrender(state);
+    expect(after.balance).toBe(987); // 975 + 12
+    expect(netPayout(after)).toBe(-13);
+  });
+
   it("is not allowed after splitting or with 3 cards", () => {
     expect(canSurrender(makeState({ hands: [hand([c("8", "spades"), c("8", "hearts")], 50, { fromSplit: true })] }))).toBe(false);
     expect(canSurrender(makeState({ hands: [hand([c("10"), c("6"), c("2")], 50)] }))).toBe(false);
@@ -400,6 +421,7 @@ describe("insurance", () => {
     expect(after.phase).toBe("playerTurn");
     expect(after.insuranceBet).toBe(50);
     expect(after.balance).toBe(850);
+    expect(after.dealer[1].faceUp).toBe(false); // hole card stays hidden during play
 
     const finished = stand(after);
     expect(finished.result).toBe("win");
@@ -418,5 +440,32 @@ describe("insurance", () => {
     const after = resolveInsurance(state, false);
     expect(after.result).toBe("blackjack");
     expect(after.balance).toBe(1150);
+  });
+
+  it("rejects insurance when there are not enough chips", () => {
+    const state = makeState({
+      dealer: [c("A", "clubs"), down("K")],
+      hands: [hand([c("10"), c("9", "hearts")], 100)],
+      balance: 20,
+      phase: "insurance",
+      insurancePending: true,
+    });
+    expect(() => resolveInsurance(state, true)).toThrow(/Saldo insuficiente/);
+  });
+});
+
+describe("settlement polish", () => {
+  it("does not draw extra dealer cards when every hand busted", () => {
+    const state = makeState({
+      hands: [hand([c("10"), c("7", "hearts")], 50)],
+      dealer: [c("9", "clubs"), down("7")],
+      shoe: shoeWith(c("K", "clubs")),
+    });
+    const after = hit(state);
+    expect(after.phase).toBe("settled");
+    expect(after.result).toBe("lose");
+    expect(after.dealer).toHaveLength(2);
+    expect(after.dealer[1].faceUp).toBe(true);
+    expect(after.shoe[0].rank).toBe("2"); // dealer drew nothing
   });
 });

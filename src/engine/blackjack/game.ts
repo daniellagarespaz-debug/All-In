@@ -47,7 +47,7 @@ export interface BlackjackConfig {
 export const DEFAULT_CONFIG = {
   startingBalance: 1000,
   minBet: 10,
-  maxBet: 1000,
+  maxBet: Number.MAX_SAFE_INTEGER,
   decks: 6,
   dealerHitsSoft17: false,
   maxHands: 4,
@@ -229,8 +229,10 @@ export function resolveInsurance(state: BlackjackState, take: boolean, config: B
   const cfg = cfgOf(config);
   const hand = state.hands[0];
   const insuranceBet = take ? Math.floor(hand.bet / 2) : 0;
-  const dealer = state.dealer.map((c) => ({ ...c, faceUp: true }));
-  const dealerBJ = handValue(dealer).blackjack;
+  if (insuranceBet > state.balance) throw new Error("Saldo insuficiente para el seguro");
+  // The dealer peeks only for natural blackjack; otherwise the hole card stays hidden until settlement.
+  const dealerBJ = handValue(state.dealer.map((c) => ({ ...c, faceUp: true }))).blackjack;
+  const dealer = dealerBJ ? state.dealer.map((c) => ({ ...c, faceUp: true })) : state.dealer;
   const playerBJ = isNatural(hand);
   let balance = state.balance - insuranceBet;
   const totalWagered = state.totalWagered + insuranceBet;
@@ -402,7 +404,7 @@ export function canSurrender(state: BlackjackState, config: BlackjackConfig = {}
 export function surrender(state: BlackjackState, config: BlackjackConfig = {}): BlackjackState {
   if (!canSurrender(state, config)) throw new Error("No puedes rendirte ahora");
   const hand = state.hands[0];
-  const refund = Math.round(hand.bet / 2);
+  const refund = Math.floor(hand.bet / 2);
   return sync({
     ...state,
     hands: [{ ...hand, result: "surrender", stood: true }],
@@ -479,12 +481,16 @@ function settleRound(state: BlackjackState, config: BlackjackConfig): BlackjackS
   let dealer = state.dealer.map((c) => ({ ...c, faceUp: true }));
   let shoe = state.shoe;
   let dv = handValue(dealer);
+  const anyLiveHand = state.hands.some((h) => h.result !== "lose" && h.result !== "surrender");
 
-  while (dv.total < 17 || (cfg.dealerHitsSoft17 && dv.total === 17 && dv.soft)) {
-    const { cards, shoe: remaining } = takeCards(shoe, 1, config);
-    dealer = [...dealer, cards[0]];
-    shoe = remaining;
-    dv = handValue(dealer);
+  // If every hand already lost or surrendered, reveal the hole card without burning extra cards.
+  if (anyLiveHand) {
+    while (dv.total < 17 || (cfg.dealerHitsSoft17 && dv.total === 17 && dv.soft)) {
+      const { cards, shoe: remaining } = takeCards(shoe, 1, config);
+      dealer = [...dealer, cards[0]];
+      shoe = remaining;
+      dv = handValue(dealer);
+    }
   }
 
   let balance = state.balance;

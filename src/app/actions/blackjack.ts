@@ -2,7 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { getOrCreatePlayer, START_BALANCE, RESCUE_BALANCE } from "@/lib/player";
+import {
+  requirePlayer,
+  MIN_BET,
+  RESCUE_BALANCE,
+  RESCUE_COOLDOWN_MS,
+  rescueAvailability,
+} from "@/lib/player";
 import {
   createGame,
   placeBet,
@@ -86,29 +92,36 @@ function parseState(raw: string): BlackjackState {
 
 export async function getMe(): Promise<{
   balance: number;
-  playerId: string;
-  username: string | null;
-  name: string;
+  username: string;
+  canRescue: boolean;
+  rescueAvailableAt: string | null;
 }> {
-  const { player } = await getOrCreatePlayer();
+  const player = await requirePlayer();
+  const { canRescue, availableAt } = rescueAvailability(player);
   return {
     balance: player.balance,
-    playerId: player.id,
-    username: player.username ?? null,
-    name: player.name,
+    username: player.username!,
+    canRescue,
+    rescueAvailableAt: availableAt,
   };
 }
 
-export async function recharge(): Promise<{ balance: number; amount: number }> {
-  const { player } = await getOrCreatePlayer();
-  const oldBalance = player.balance;
-
-  if (oldBalance >= START_BALANCE) {
-    throw new Error("Ya tienes saldo suficiente");
+/** Small rescue only when the player cannot make the minimum bet, at most once every 24h. */
+export async function requestRescue(): Promise<{
+  balance: number;
+  amount: number;
+  rescueAvailableAt: string | null;
+}> {
+  const player = await requirePlayer();
+  const { canRescue, availableAt } = rescueAvailability(player);
+  if (player.balance >= MIN_BET) {
+    throw new Error("El rescate solo está disponible si tienes menos de 10 fichas.");
   }
-  const target = oldBalance <= 0 ? RESCUE_BALANCE : START_BALANCE;
-  const amount = target - oldBalance;
+  if (!canRescue) {
+    throw new Error("Ya usaste el rescate. Vuelve a intentarlo pasadas 24 horas.");
+  }
 
+  const amount = RESCUE_BALANCE - player.balance;
   const updated = await prisma.$transaction(async (tx) => {
     await tx.gameSession.updateMany({
       where: { playerId: player.id, status: "active" },
@@ -116,27 +129,32 @@ export async function recharge(): Promise<{ balance: number; amount: number }> {
     });
     const p = await tx.player.update({
       where: { id: player.id },
-      data: { balance: target },
+      data: { balance: RESCUE_BALANCE, lastRescueAt: new Date() },
     });
     await tx.transaction.create({
       data: {
         playerId: player.id,
         type: "recharge",
         amount,
-        balanceAfter: target,
-        note: oldBalance <= 0 ? "Recarga de rescate" : "Recarga de saldo",
+        balanceAfter: RESCUE_BALANCE,
+        note: "Rescate de fichas",
       },
     });
     return p;
   });
 
+  revalidatePath("/");
   revalidatePath("/blackjack");
-  return { balance: updated.balance, amount };
+  return {
+    balance: updated.balance,
+    amount,
+    rescueAvailableAt: availableAt ?? new Date(Date.now() + RESCUE_COOLDOWN_MS).toISOString(),
+  };
 }
 
 export async function startHand(bet: number): Promise<PublicGameState> {
-  const { player } = await getOrCreatePlayer();
-  if (!Number.isFinite(bet) || bet <= 0) throw new Error("Apuesta no válida");
+  const player = await requirePlayer();
+  if (!Number.isFinite(bet) || bet < MIN_BET) throw new Error(`Apuesta mínima: ${MIN_BET}`);
   if (bet > player.balance) throw new Error("Saldo insuficiente");
 
   await prisma.gameSession.updateMany({
@@ -201,6 +219,7 @@ export async function startHand(bet: number): Promise<PublicGameState> {
     return s;
   });
 
+  revalidatePath("/");
   revalidatePath("/blackjack");
   return toPublic(game, session.id);
 }
@@ -211,7 +230,7 @@ async function applyAction(
   run: (state: BlackjackState) => BlackjackState,
   debitNote: string,
 ): Promise<PublicGameState> {
-  const { player } = await getOrCreatePlayer();
+  const player = await requirePlayer();
   const session = await prisma.gameSession.findUnique({ where: { id: sessionId } });
   if (!session || session.playerId !== player.id) throw new Error("Sesión no encontrada");
   if (session.status !== "active") throw new Error("La mano ya terminó");
@@ -248,6 +267,7 @@ async function applyAction(
     });
   });
 
+  revalidatePath("/");
   revalidatePath("/blackjack");
   return toPublic(next, sessionId);
 }
@@ -290,7 +310,7 @@ export async function insuranceHand(sessionId: string, take: boolean): Promise<P
 }
 
 export async function getActiveHand(): Promise<PublicGameState | null> {
-  const { player } = await getOrCreatePlayer();
+  const player = await requirePlayer();
   const session = await prisma.gameSession.findFirst({
     where: { playerId: player.id, game: "blackjack", status: "active" },
     orderBy: { createdAt: "desc" },
@@ -301,7 +321,7 @@ export async function getActiveHand(): Promise<PublicGameState | null> {
 }
 
 export async function getHistory(limit = 10): Promise<HistoryItem[]> {
-  const { player } = await getOrCreatePlayer();
+  const player = await requirePlayer();
   const sessions = await prisma.gameSession.findMany({
     where: { playerId: player.id, game: "blackjack", status: "settled" },
     orderBy: { createdAt: "desc" },
@@ -315,7 +335,7 @@ export async function getHistory(limit = 10): Promise<HistoryItem[]> {
 }
 
 export async function getTransactions(limit = 10): Promise<TransactionItem[]> {
-  const { player } = await getOrCreatePlayer();
+  const player = await requirePlayer();
   const txs = await prisma.transaction.findMany({
     where: { playerId: player.id },
     orderBy: { createdAt: "desc" },

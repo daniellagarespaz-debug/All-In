@@ -4,11 +4,10 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import Image from "next/image";
 import { CardView, EmptyCardSlot } from "@/components/CardView";
 import { LogoMark } from "@/components/Logo";
-import { AuthPanel } from "@/components/AuthPanel";
+import { AuthHeader } from "@/components/AuthHeader";
 import { handValue } from "@/engine/blackjack/rules";
 import type { PublicGameState, HistoryItem, TransactionItem } from "@/app/actions/blackjack";
 import {
-  getMe,
   getActiveHand,
   startHand,
   hitHand,
@@ -17,7 +16,7 @@ import {
   splitHand,
   surrenderHand,
   insuranceHand,
-  recharge as rechargeAction,
+  requestRescue,
   getHistory,
   getTransactions,
 } from "@/app/actions/blackjack";
@@ -32,16 +31,14 @@ const CHIPS = [
   { value: 1000, img: "/Ficha1000.png" },
 ] as const;
 
-const START_BALANCE = 1000;
-const RESCUE_BALANCE = 100;
-const MAX_BET = 1000;
 const MIN_BET = 10;
+const RESCUE_BALANCE = 50;
 
 function formatChips(n: number) {
   return n.toLocaleString("es-ES");
 }
 
-function emptyState(balance = START_BALANCE): PublicGameState {
+function emptyState(balance: number): PublicGameState {
   return {
     hands: [],
     activeHand: 0,
@@ -82,14 +79,32 @@ function resultTextClass(r: string | null) {
   return "text-gold-soft";
 }
 
-export function BlackjackTable() {
-  const [game, setGame] = useState<PublicGameState>(emptyState());
-  const [betAmount, setBetAmount] = useState(25);
+function formatCooldown(iso: string | null) {
+  if (!iso) return "";
+  const ms = Math.max(0, new Date(iso).getTime() - Date.now());
+  const hours = Math.ceil(ms / (60 * 60 * 1000));
+  return `Disponible en ${hours} h`;
+}
+
+export function BlackjackTable({
+  username,
+  initialBalance,
+  initialCanRescue,
+  initialRescueAvailableAt,
+}: {
+  username: string;
+  initialBalance: number;
+  initialCanRescue: boolean;
+  initialRescueAvailableAt: string | null;
+}) {
+  const [game, setGame] = useState<PublicGameState>(emptyState(initialBalance));
+  const [betAmount, setBetAmount] = useState(Math.min(25, Math.max(MIN_BET, initialBalance)));
   const [ready, setReady] = useState(false);
   const [pending, startTransition] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [txs, setTxs] = useState<TransactionItem[]>([]);
-  const [accountName, setAccountName] = useState<string | null>(null);
+  const [canRescue, setCanRescue] = useState(initialCanRescue);
+  const [rescueAvailableAt, setRescueAvailableAt] = useState(initialRescueAvailableAt);
   const [dealKey, setDealKey] = useState(0);
 
   async function refreshLists() {
@@ -102,50 +117,21 @@ export function BlackjackTable() {
     }
   }
 
-  async function load() {
-    try {
-      const me = await getMe();
-      setAccountName(me.username ?? null);
-      const active = await getActiveHand();
-      if (active) {
-        setGame(active);
-      } else {
-        setGame({
-          ...emptyState(me.balance),
-          balance: me.balance,
-          message:
-            me.balance >= MIN_BET
-              ? "Elige tu apuesta para empezar."
-              : "Sin saldo. Usa la recarga de rescate para seguir jugando.",
-        });
-      }
-      await refreshLists();
-    } catch {
-      setGame((g) => ({ ...g, message: "Error al cargar la partida. Recarga la página." }));
-    } finally {
-      setReady(true);
-    }
-  }
-
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const me = await getMe();
-        if (!mounted) return;
-        setAccountName(me.username ?? null);
         const active = await getActiveHand();
         if (!mounted) return;
         if (active) {
           setGame(active);
         } else {
           setGame({
-            ...emptyState(me.balance),
-            balance: me.balance,
+            ...emptyState(initialBalance),
             message:
-              me.balance >= MIN_BET
+              initialBalance >= MIN_BET
                 ? "Elige tu apuesta para empezar."
-                : "Sin saldo. Usa la recarga de rescate para seguir jugando.",
+                : "Sin fichas para apostar. Solicita el rescate para seguir jugando.",
           });
         }
         const [h, t] = await Promise.all([getHistory(8), getTransactions(8)]);
@@ -162,7 +148,9 @@ export function BlackjackTable() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [initialBalance]);
+
+  const selectedBet = Math.max(MIN_BET, Math.min(betAmount, game.balance));
 
   const dealerValue = useMemo(() => {
     if (!game.dealerCards.length) return null;
@@ -177,7 +165,7 @@ export function BlackjackTable() {
   const canAct = ready && !pending && game.phase === "playerTurn" && !!game.sessionId;
   const canInsurance = ready && !pending && game.phase === "insurance" && !!game.sessionId;
   const canNext = ready && !pending && game.phase === "settled";
-  const needsRecharge = ready && !pending && game.balance < START_BALANCE;
+  const broke = ready && game.balance < MIN_BET;
 
   function runAction(fn: () => Promise<PublicGameState>, animateDeal = false) {
     startTransition(async () => {
@@ -188,14 +176,14 @@ export function BlackjackTable() {
         if (next.phase === "settled") await refreshLists();
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : "Error al procesar la jugada.";
-        setGame((g) => ({ ...g, message: msg }));
+        setGame((prev) => ({ ...prev, message: msg }));
       }
     });
   }
 
   function onDeal() {
-    const amount = Math.min(betAmount, game.balance, MAX_BET);
-    runAction(() => startHand(amount), true);
+    if (selectedBet > game.balance) return;
+    runAction(() => startHand(selectedBet), true);
   }
   function onHit() {
     if (game.sessionId) runAction(() => hitHand(game.sessionId!), true);
@@ -234,38 +222,64 @@ export function BlackjackTable() {
       message:
         g.balance >= MIN_BET
           ? "Elige tu apuesta para la siguiente mano."
-          : "Sin saldo. Usa la recarga de rescate para seguir jugando.",
+          : "Sin fichas para apostar. Solicita el rescate para seguir jugando.",
     }));
   }
-  function onRecharge() {
+  function onRescue() {
     startTransition(async () => {
       try {
-        const res = await rechargeAction();
+        const res = await requestRescue();
         setGame(() => ({
           ...emptyState(res.balance),
-          message:
-            res.amount <= RESCUE_BALANCE
-              ? `Recarga de rescate: +${res.amount} fichas. ¡A jugar!`
-              : "Saldo recargado. ¡A jugar!",
+          message: `Rescate: ahora tienes ${formatChips(res.balance)} fichas. ¡A jugar!`,
         }));
-        setBetAmount((b) => Math.min(b, res.balance, MAX_BET));
+        setBetAmount(Math.min(25, res.balance));
+        setCanRescue(false);
+        setRescueAvailableAt(res.rescueAvailableAt);
         await refreshLists();
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "No se pudo recargar el saldo.";
-        setGame((g) => ({ ...g, message: msg }));
+        const msg = e instanceof Error ? e.message : "No se pudo solicitar el rescate.";
+        setGame((prev) => ({ ...prev, message: msg }));
       }
     });
   }
 
+  function setBet(value: number) {
+    if (!canBet) return;
+    if (!Number.isFinite(value)) return;
+    setBetAmount(Math.max(MIN_BET, Math.min(Math.floor(value), game.balance)));
+  }
   function addChip(v: number) {
     if (!canBet) return;
-    setBetAmount((b) => Math.min(b + v, game.balance, MAX_BET));
+    setBetAmount(Math.min(selectedBet + v, game.balance));
   }
-  function clearBet() { setBetAmount(MIN_BET); }
-  function halfBet() { if (canBet) setBetAmount(Math.max(MIN_BET, Math.min(Math.floor(game.balance / 2), MAX_BET))); }
-  function allIn() { if (canBet) setBetAmount(Math.min(game.balance, MAX_BET)); }
+  function clearBet() { if (canBet) setBetAmount(MIN_BET); }
+  function halfBet() { if (canBet) setBetAmount(Math.max(MIN_BET, Math.floor(game.balance / 2))); }
+  function allIn() { if (canBet) setBetAmount(game.balance); }
 
   const insuranceCost = Math.floor((game.hands[0]?.bet ?? 0) / 2);
+
+  const rescuePanel = (
+    <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-4 text-xs text-emerald-100">
+      <div className="font-semibold text-emerald-200">Rescate de {RESCUE_BALANCE} fichas</div>
+      <p className="mt-1 text-emerald-100/75">
+        Disponible solo cuando tienes menos de {MIN_BET} fichas, una vez cada 24 horas.
+      </p>
+      {canRescue ? (
+        <button
+          onClick={onRescue}
+          disabled={pending}
+          className="mt-3 w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-400 disabled:opacity-50"
+        >
+          Solicitar rescate (+{formatChips(RESCUE_BALANCE - game.balance)})
+        </button>
+      ) : (
+        <p className="mt-3 font-semibold text-emerald-200/90">
+          {formatCooldown(rescueAvailableAt) || "No disponible ahora mismo"}
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
@@ -290,22 +304,10 @@ export function BlackjackTable() {
               <div key={game.balance} className="animate-pop text-lg font-bold leading-tight text-gold">
                 {formatChips(game.balance)}
               </div>
-              <div className="text-[11px] font-medium text-gold-soft">
-                fichas {accountName ? `· ${accountName}` : "· invitado"}
-              </div>
+              <div className="text-[11px] font-medium text-gold-soft">fichas · {username}</div>
             </div>
           </div>
-          {needsRecharge && (
-            <button
-              onClick={onRecharge}
-              disabled={pending}
-              className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
-              title="Recargar saldo ficticio"
-            >
-              {game.balance <= 0 ? `Rescate +${RESCUE_BALANCE}` : "Recargar"}
-            </button>
-          )}
-          <AuthPanel onChange={() => { void load(); }} />
+          <AuthHeader username={username} />
         </div>
       </header>
 
@@ -339,9 +341,9 @@ export function BlackjackTable() {
                     <div
                       key={`${dealKey}-d-${i}-${card.rank}-${card.suit}`}
                       className="animate-deal"
-                      style={{ marginLeft: i === 0 ? 0 : -18 }}
+                      style={{ marginLeft: i === 0 ? 0 : -18, animationDelay: `${i * 110}ms` }}
                     >
-                      <CardView card={card} hidden={card.faceUp === false} delay={i * 120} />
+                      <CardView card={card} hidden={card.faceUp === false} />
                     </div>
                   ))
                 )}
@@ -439,9 +441,9 @@ export function BlackjackTable() {
                           <div
                             key={`${dealKey}-p-${hi}-${ci}-${card.rank}-${card.suit}`}
                             className="animate-deal"
-                            style={{ marginLeft: ci === 0 ? 0 : -18 }}
+                            style={{ marginLeft: ci === 0 ? 0 : -18, animationDelay: `${(hi * 2 + ci) * 100}ms` }}
                           >
-                            <CardView card={card} delay={(hi * 2 + ci) * 100} />
+                            <CardView card={card} />
                           </div>
                         ))}
                       </div>
@@ -467,18 +469,32 @@ export function BlackjackTable() {
             <div className="mt-4 flex items-center gap-3">
               <Image src="/FichaUniversal.png" alt="" width={44} height={44} className="h-11 w-11" />
               <div>
-                <span key={betAmount} className="animate-pop text-3xl font-bold text-white">
-                  {formatChips(canBet ? betAmount : game.bet)}
-                </span>
+                <label htmlFor="bet-input" className="sr-only">Importe de la apuesta</label>
+                <input
+                  id="bet-input"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_BET}
+                  max={game.balance}
+                  step={1}
+                  value={canBet ? selectedBet : game.bet}
+                  onChange={(e) => setBet(Number(e.target.value))}
+                  onFocus={(e) => e.currentTarget.select()}
+                  disabled={!canBet}
+                  className="w-28 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xl font-bold text-white outline-none focus:border-gold/60 disabled:border-transparent disabled:bg-transparent disabled:opacity-100"
+                />
                 <span className="ml-2 text-sm text-muted">fichas</span>
               </div>
             </div>
+            <p className="mt-1.5 text-[11px] text-muted/70">
+              Mínimo {formatChips(MIN_BET)} · Máximo tu saldo ({formatChips(game.balance)})
+            </p>
             <div className="mt-4 flex flex-wrap gap-2.5">
               {CHIPS.map((chip) => (
                 <button
                   key={chip.value}
                   onClick={() => addChip(chip.value)}
-                  disabled={!canBet}
+                  disabled={!canBet || selectedBet + chip.value > game.balance}
                   className="animate-chip-tap group relative rounded-full transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
                   title={`Añadir ${chip.value}`}
                 >
@@ -567,13 +583,10 @@ export function BlackjackTable() {
                   Nueva mano
                 </button>
               )}
-              {needsRecharge && (
-                <button onClick={onRecharge} disabled={pending} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-400 disabled:opacity-50">
-                  {game.balance <= 0 ? `Recarga de rescate (+${RESCUE_BALANCE})` : `Recargar hasta ${START_BALANCE}`}
-                </button>
-              )}
             </div>
           </div>
+
+          {broke && rescuePanel}
 
           <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
             <h3 className="font-semibold text-white/90">Historial reciente</h3>
@@ -618,12 +631,13 @@ export function BlackjackTable() {
           <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
             <h3 className="font-semibold text-white/90">Opciones de blackjack</h3>
             <ul className="mt-3 space-y-2 list-disc pl-4 marker:text-gold/70">
+              <li>Apuesta mínima de {MIN_BET} fichas y sin límite superior: puedes apostar todo tu saldo.</li>
               <li>Acércate a 21 sin pasarte. La banca pide hasta 17.</li>
               <li><span className="text-white/85">Doblar</span>: duplica la apuesta, recibes 1 carta y te plantas.</li>
               <li><span className="text-white/85">Dividir</span>: separa un par en hasta 4 manos.</li>
               <li><span className="text-white/85">Rendirse</span>: recuperas la mitad con 2 cartas.</li>
               <li><span className="text-white/85">Seguro</span>: si la banca muestra un As, asegúrate por la mitad (paga 2:1).</li>
-              <li>Blackjack paga 3 a 2. Si llegas a 0, recarga de rescate de {RESCUE_BALANCE} fichas.</li>
+              <li>Blackjack paga 3 a 2. Si bajas de {MIN_BET} fichas, puedes pedir un rescate de {RESCUE_BALANCE} cada 24 h.</li>
             </ul>
           </div>
         </aside>

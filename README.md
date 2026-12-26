@@ -4,15 +4,14 @@ Casino virtual de entretenimiento con **fichas ficticias** (sin dinero real, sin
 
 ## Qué incluye
 
+- **Acceso obligatorio con cuenta**: pantallas dedicadas de inicio de sesión (`/login`) y registro (`/register`). Solo nombre de usuario y contraseña (sin email), hasheadas con `bcryptjs`. Sin modo invitado: todas las acciones requieren sesión iniciada.
 - **Blackjack** contra la banca con todas las opciones habituales:
   - Pedir, plantarse, **doblar**, **dividir pares** (hasta 4 manos), **rendirse** y **seguro** contra Blackjack.
   - Banca que pide hasta 17, Blackjack natural 3:2, comprobación de Blackjack natural de la banca.
   - Animaciones de reparto, fichas, resultados y mesas con soporte para `prefers-reduced-motion`.
-- **Cuentas sencillas**: nombre de usuario y contraseña (sin email), con contraseñas hasheadas (`bcryptjs`).
-  - Los invitados empiezan con 1.000 fichas; al crear una cuenta se conserva el saldo del invitado.
-  - Iniciar sesión recupera tus fichas y tu historial desde la base de datos.
-- **Saldo e historial persistentes**: cada apuesta, pago, seguro, recarga y saldo inicial queda registrado en `Transaction`.
-- **Recarga de rescate**: si te quedas a 0 fichas puedes recargar 100 fichas gratis para seguir jugando.
+- **Saldo e historial persistentes**: cada apuesta, pago, seguro, rescate y saldo inicial queda registrado en `Transaction`. Al entrar se recupera exactamente el saldo y el historial guardados.
+- **Apuestas sin techo fijo**: mínimo de 10 fichas; el máximo es todo tu saldo, así que al empezar puedes apostar hasta 1.000 y, si ganas más fichas, puedes apostar cantidades mayores.
+- **Rescate pequeño**: si bajas de 10 fichas puedes solicitar **50 fichas** gratis, como máximo una vez cada 24 horas (no recarga el saldo completo).
 - **Lógica autoritativa en servidor**: el motor del juego es puro y testeable; el cliente solo envía acciones.
 
 ## Stack
@@ -40,7 +39,7 @@ npx prisma migrate dev
 npm run dev
 ```
 
-Abre [http://localhost:3000](http://localhost:3000).
+Abre [http://localhost:3000](http://localhost:3000): te llevará a `/login` si aún no has iniciado sesión. Crea tu cuenta en `/register` (1.000 fichas iniciales) y juega en `/blackjack`.
 
 > Si ya tienes `node_modules` y `prisma/dev.db`, basta con `npm run dev`.
 
@@ -59,10 +58,10 @@ Abre [http://localhost:3000](http://localhost:3000).
 - Archivo local: `prisma/dev.db` (SQLite, ignorado por Git).
 - Esquema: `prisma/schema.prisma`; migraciones: `prisma/migrations/`.
 - Modelos:
-  - `Player`: identificador, nombre, `username` único, `passwordHash` opcional (invitados), `balance`.
+  - `Player`: identificador, `username` único, `passwordHash`, `balance`, `lastRescueAt` (control del rescate).
   - `GameSession`: estado completo de cada mano (JSON), apuesta, resultado, beneficio neto y estado (`active`/`settled`/`abandoned`).
   - `Transaction`: movimiento de fichas (`bonus`, `bet`, `payout`, `recharge`) con importe y saldo resultante.
-- Identificación de invitados mediante cookie httpOnly `allin_player_id`; al iniciar sesión la cookie pasa a apuntar a la cuenta.
+- La sesión se identifica con la cookie httpOnly `allin_player_id`; solo se aceptan cuentas registradas (con `username` y `passwordHash`).
 
 Comandos útiles de Prisma:
 
@@ -78,9 +77,10 @@ npx prisma generate       # regenerar el cliente Prisma
 - `src/engine/cards/` — baraja, barajado y reparto.
 - `src/engine/blackjack/` — reglas y máquina de estados (multi-mano, doble, split, rendición, seguro).
 - `src/features/blackjack/` — UI de la mesa.
-- `src/components/` — logo, cartas y panel de cuenta.
+- `src/components/` — logo, cartas y formularios de cuenta.
 - `src/app/actions/` — server actions (autenticación, apuestas, manos, saldo e historial).
-- `src/lib/` — cliente Prisma y gestión de jugador/cookie.
+- `src/app/login/`, `src/app/register/` — pantallas de acceso y registro.
+- `src/lib/` — cliente Prisma y sesión de jugador.
 - `src/app/` — rutas (lobby y `/blackjack`).
 - `prisma/` — esquema y migraciones.
 - `public/` — logo y fichas.
