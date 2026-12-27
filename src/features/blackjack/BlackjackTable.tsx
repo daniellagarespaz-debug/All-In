@@ -304,6 +304,7 @@ export function BlackjackTable({
               alt="Ficha"
               width={40}
               height={40}
+              loading="eager"
               className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.4)]"
             />
             <div className="text-right">

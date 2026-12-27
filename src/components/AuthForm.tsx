@@ -47,6 +47,7 @@ export function AuthForm({ mode, next }: { mode: "login" | "register"; next?: st
             alt=""
             width={76}
             height={76}
+            loading="eager"
             className="mt-4 h-16 w-16 drop-shadow-[0_10px_20px_rgba(0,0,0,0.4)]"
           />
           <h1 className="mt-4 text-2xl font-black text-white">
