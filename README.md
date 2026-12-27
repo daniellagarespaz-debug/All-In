@@ -11,7 +11,7 @@ Casino virtual de entretenimiento con **fichas ficticias** (sin dinero real, sin
   - Animaciones de reparto, fichas, resultados y mesas con soporte para `prefers-reduced-motion`.
 - **Saldo e historial persistentes**: cada apuesta, pago, seguro, rescate y saldo inicial queda registrado en `Transaction`. Al entrar se recupera exactamente el saldo y el historial guardados.
 - **Apuestas sin techo fijo**: mínimo de 10 fichas; el máximo es todo tu saldo, así que al empezar puedes apostar hasta 1.000 y, si ganas más fichas, puedes apostar cantidades mayores.
-- **Rescate pequeño**: si bajas de 10 fichas puedes solicitar **50 fichas** gratis, como máximo una vez cada 24 horas (no recarga el saldo completo).
+- **Rescate pequeño**: si bajas de 10 fichas puedes solicitar **100 fichas** gratis cuando quieras (nunca recarga el saldo completo ni requiere espera).
 - **Lógica autoritativa en servidor**: el motor del juego es puro y testeable; el cliente solo envía acciones.
 
 ## Stack
@@ -58,7 +58,7 @@ Abre [http://localhost:3000](http://localhost:3000): te llevará a `/login` si a
 - Archivo local: `prisma/dev.db` (SQLite, ignorado por Git).
 - Esquema: `prisma/schema.prisma`; migraciones: `prisma/migrations/`.
 - Modelos:
-  - `Player`: identificador, `username` único, `passwordHash`, `balance`, `lastRescueAt` (control del rescate).
+  - `Player`: identificador, `username` único, `passwordHash` y `balance`.
   - `GameSession`: estado completo de cada mano (JSON), apuesta, resultado, beneficio neto y estado (`active`/`settled`/`abandoned`).
   - `Transaction`: movimiento de fichas (`bonus`, `bet`, `payout`, `recharge`) con importe y saldo resultante.
 - La sesión se identifica con la cookie httpOnly `allin_player_id`; solo se aceptan cuentas registradas (con `username` y `passwordHash`).

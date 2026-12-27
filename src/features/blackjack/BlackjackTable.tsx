@@ -32,7 +32,7 @@ const CHIPS = [
 ] as const;
 
 const MIN_BET = 10;
-const RESCUE_BALANCE = 50;
+const RESCUE_BALANCE = 100;
 
 function formatChips(n: number) {
   return n.toLocaleString("es-ES");
@@ -68,9 +68,9 @@ function resultLabel(r: string | null) {
 }
 
 function resultBadgeClass(r: string | null) {
-  if (r === "win" || r === "blackjack") return "bg-emerald-400/20 text-emerald-200";
-  if (r === "lose" || r === "surrender") return "bg-rose-400/20 text-rose-200";
-  return "bg-white/10 text-white/80";
+  if (r === "win" || r === "blackjack") return "bg-emerald-400/20 text-emerald-200 border-emerald-300/30";
+  if (r === "lose" || r === "surrender") return "bg-rose-400/20 text-rose-200 border-rose-300/30";
+  return "bg-white/10 text-white/80 border-white/20";
 }
 
 function resultTextClass(r: string | null) {
@@ -79,23 +79,48 @@ function resultTextClass(r: string | null) {
   return "text-gold-soft";
 }
 
-function formatCooldown(iso: string | null) {
-  if (!iso) return "";
-  const ms = Math.max(0, new Date(iso).getTime() - Date.now());
-  const hours = Math.ceil(ms / (60 * 60 * 1000));
-  return `Disponible en ${hours} h`;
+function resultHeadline(r: string | null) {
+  if (r === "blackjack") return "¡Blackjack!";
+  if (r === "win") return "¡Mano ganada!";
+  if (r === "lose") return "Mano perdida";
+  if (r === "push") return "Empate";
+  if (r === "surrender") return "Te rendiste";
+  return "";
+}
+
+function CardFan({ cards, hiddenHole = false }: { cards: PublicGameState["dealerCards"]; hiddenHole?: boolean }) {
+  if (cards.length === 0) return (
+    <div className="flex min-h-[110px] items-center gap-3 sm:min-h-[128px]">
+      <EmptyCardSlot /><EmptyCardSlot />
+    </div>
+  );
+  const mid = (cards.length - 1) / 2;
+  return (
+    <div className="flex min-h-[110px] items-center justify-center sm:min-h-[128px]">
+      {cards.map((card, i) => (
+        <div
+          key={`${i}-${card.rank}-${card.suit}`}
+          className="animate-deal"
+          style={{
+            marginLeft: i === 0 ? 0 : -20,
+            animationDelay: `${i * 110}ms`,
+            transform: `rotate(${(i - mid) * 2.4}deg)`,
+            zIndex: i,
+          }}
+        >
+          <CardView card={card} hidden={hiddenHole && card.faceUp === false} />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function BlackjackTable({
   username,
   initialBalance,
-  initialCanRescue,
-  initialRescueAvailableAt,
 }: {
   username: string;
   initialBalance: number;
-  initialCanRescue: boolean;
-  initialRescueAvailableAt: string | null;
 }) {
   const [game, setGame] = useState<PublicGameState>(emptyState(initialBalance));
   const [betAmount, setBetAmount] = useState(Math.min(25, Math.max(MIN_BET, initialBalance)));
@@ -103,9 +128,9 @@ export function BlackjackTable({
   const [pending, startTransition] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [txs, setTxs] = useState<TransactionItem[]>([]);
-  const [canRescue, setCanRescue] = useState(initialCanRescue);
-  const [rescueAvailableAt, setRescueAvailableAt] = useState(initialRescueAvailableAt);
   const [dealKey, setDealKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"history" | "txs" | "rules">("history");
 
   async function refreshLists() {
     try {
@@ -131,7 +156,7 @@ export function BlackjackTable({
             message:
               initialBalance >= MIN_BET
                 ? "Elige tu apuesta para empezar."
-                : "Sin fichas para apostar. Solicita el rescate para seguir jugando.",
+                : `Sin fichas para apostar. Recibe ${RESCUE_BALANCE} fichas de rescate y sigue jugando.`,
           });
         }
         const [h, t] = await Promise.all([getHistory(8), getTransactions(8)]);
@@ -165,9 +190,11 @@ export function BlackjackTable({
   const canAct = ready && !pending && game.phase === "playerTurn" && !!game.sessionId;
   const canInsurance = ready && !pending && game.phase === "insurance" && !!game.sessionId;
   const canNext = ready && !pending && game.phase === "settled";
-  const broke = ready && game.balance < MIN_BET;
+  const needsRescue = ready && !pending && game.balance < MIN_BET;
+  const insuranceCost = Math.floor((game.hands[0]?.bet ?? 0) / 2);
 
   function runAction(fn: () => Promise<PublicGameState>, animateDeal = false) {
+    setError(null);
     startTransition(async () => {
       try {
         const next = await fn();
@@ -175,8 +202,7 @@ export function BlackjackTable({
         if (animateDeal) setDealKey((k) => k + 1);
         if (next.phase === "settled") await refreshLists();
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "Error al procesar la jugada.";
-        setGame((prev) => ({ ...prev, message: msg }));
+        setError(e instanceof Error ? e.message : "Error al procesar la jugada.");
       }
     });
   }
@@ -204,6 +230,7 @@ export function BlackjackTable({
     if (game.sessionId) runAction(() => insuranceHand(game.sessionId!, take));
   }
   function onNewRound() {
+    setError(null);
     setGame((g) => ({
       ...g,
       hands: [],
@@ -222,144 +249,121 @@ export function BlackjackTable({
       message:
         g.balance >= MIN_BET
           ? "Elige tu apuesta para la siguiente mano."
-          : "Sin fichas para apostar. Solicita el rescate para seguir jugando.",
+          : `Sin fichas para apostar. Recibe ${RESCUE_BALANCE} fichas de rescate y sigue jugando.`,
     }));
   }
   function onRescue() {
+    setError(null);
     startTransition(async () => {
       try {
         const res = await requestRescue();
         setGame(() => ({
           ...emptyState(res.balance),
-          message: `Rescate: ahora tienes ${formatChips(res.balance)} fichas. ¡A jugar!`,
+          message: `Rescate recibido: +${formatChips(res.amount)} fichas. ¡A jugar!`,
         }));
         setBetAmount(Math.min(25, res.balance));
-        setCanRescue(false);
-        setRescueAvailableAt(res.rescueAvailableAt);
         await refreshLists();
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : "No se pudo solicitar el rescate.";
-        setGame((prev) => ({ ...prev, message: msg }));
+        setError(e instanceof Error ? e.message : "No se pudo solicitar el rescate.");
       }
     });
   }
 
   function setBet(value: number) {
-    if (!canBet) return;
-    if (!Number.isFinite(value)) return;
+    if (!canBet || !Number.isFinite(value)) return;
     setBetAmount(Math.max(MIN_BET, Math.min(Math.floor(value), game.balance)));
   }
   function addChip(v: number) {
     if (!canBet) return;
     setBetAmount(Math.min(selectedBet + v, game.balance));
   }
-  function clearBet() { if (canBet) setBetAmount(MIN_BET); }
-  function halfBet() { if (canBet) setBetAmount(Math.max(MIN_BET, Math.floor(game.balance / 2))); }
-  function allIn() { if (canBet) setBetAmount(game.balance); }
 
-  const insuranceCost = Math.floor((game.hands[0]?.bet ?? 0) / 2);
-
-  const rescuePanel = (
-    <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-4 text-xs text-emerald-100">
-      <div className="font-semibold text-emerald-200">Rescate de {RESCUE_BALANCE} fichas</div>
-      <p className="mt-1 text-emerald-100/75">
-        Disponible solo cuando tienes menos de {MIN_BET} fichas, una vez cada 24 horas.
-      </p>
-      {canRescue ? (
-        <button
-          onClick={onRescue}
-          disabled={pending}
-          className="mt-3 w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-400 disabled:opacity-50"
-        >
-          Solicitar rescate (+{formatChips(RESCUE_BALANCE - game.balance)})
-        </button>
-      ) : (
-        <p className="mt-3 font-semibold text-emerald-200/90">
-          {formatCooldown(rescueAvailableAt) || "No disponible ahora mismo"}
-        </p>
-      )}
-    </div>
+  const rescueButton = (
+    <button
+      onClick={onRescue}
+      disabled={pending}
+      className="rounded-xl border border-emerald-300/40 bg-emerald-500 px-4 py-2 text-sm font-bold text-white shadow-[0_6px_20px_rgba(16,185,129,0.3)] transition hover:bg-emerald-400 disabled:opacity-50"
+    >
+      Rescate +{RESCUE_BALANCE} fichas
+    </button>
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 px-4 py-6 sm:px-6">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <LogoMark />
-          <span className="hidden sm:inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
-            Dinero ficticio · Solo entretenimiento
+          <span className="hidden md:inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-muted">
+            Fichas ficticias · Solo entretenimiento
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-3 rounded-xl border border-gold/30 bg-gold/10 px-4 py-2">
+          <div className="flex items-center gap-3 rounded-2xl border border-gold/30 bg-gradient-to-br from-gold/15 to-gold/5 px-4 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.25)]">
             <Image
               src="/FichaUniversal.png"
               alt="Ficha"
               width={40}
               height={40}
-              className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.35)]"
+              className="h-10 w-10 drop-shadow-[0_4px_10px_rgba(0,0,0,0.4)]"
             />
             <div className="text-right">
               <div className="text-[10px] uppercase tracking-[0.2em] text-gold-soft/80">Saldo</div>
-              <div key={game.balance} className="animate-pop text-lg font-bold leading-tight text-gold">
+              <div key={game.balance} className="animate-pop text-xl font-black leading-tight text-gold">
                 {formatChips(game.balance)}
               </div>
               <div className="text-[11px] font-medium text-gold-soft">fichas · {username}</div>
             </div>
           </div>
+          {needsRescue && rescueButton}
           <AuthHeader username={username} />
         </div>
       </header>
 
-      <main className="grid flex-1 gap-5 lg:grid-cols-[1fr_320px]">
-        <section className="table-sheen relative overflow-hidden rounded-3xl border border-emerald-900/60 bg-[radial-gradient(ellipse_90%_70%_at_50%_30%,#1a7a58_0%,#0f5a40_45%,#0a3f2e_100%)] p-5 shadow-[0_20px_60px_rgba(0,0,0,0.4)] sm:p-8">
-          <div className="pointer-events-none absolute inset-0 rounded-3xl ring-1 ring-inset ring-white/10" />
-          <div className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" />
-          <div className="pointer-events-none absolute -left-10 -top-10 h-40 w-40 rounded-full bg-emerald-300/10 blur-2xl" />
-          <div className="pointer-events-none absolute -bottom-10 -right-10 h-40 w-40 rounded-full bg-black/20 blur-2xl" />
+      <main className="grid flex-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {/* Mesa de blackjack */}
+        <section className="casino-rail table-sheen relative rounded-[36px] p-3 sm:rounded-[120px] sm:p-4">
           {canNext && (game.result === "win" || game.result === "blackjack") && (
-            <div className="felt-glow-win pointer-events-none absolute inset-0 rounded-3xl" />
+            <div className="felt-glow-win pointer-events-none absolute inset-3 rounded-[28px] sm:inset-4 sm:rounded-[108px]" />
           )}
+          <div className="casino-felt relative flex min-h-[570px] flex-col justify-between gap-3 overflow-hidden rounded-[28px] px-4 py-5 sm:min-h-[620px] sm:rounded-[108px] sm:px-10 sm:py-7">
+            {/* Inscripción superior en arco */}
+            <svg viewBox="0 0 600 70" className="pointer-events-none absolute inset-x-0 top-1 h-14 w-full opacity-70" aria-hidden="true">
+              <defs>
+                <path id="allin-arc-top" d="M 40 66 Q 300 -8 560 66" />
+              </defs>
+              <text fill="#f7d98a" fontSize="13" fontWeight="700" letterSpacing="4" fontFamily="sans-serif">
+                <textPath href="#allin-arc-top" startOffset="50%" textAnchor="middle">
+                  BLACKJACK PAYS 3 TO 2
+                </textPath>
+              </text>
+            </svg>
 
-          <div className="relative flex min-h-[440px] flex-col justify-between gap-6">
             {/* Banca */}
-            <div className="flex flex-col items-center gap-3">
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-medium tracking-wide text-emerald-100/80">Banca</span>
+            <div className="relative z-10 flex flex-col items-center gap-2 pt-7 sm:pt-8">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-[0.28em] text-emerald-100/75">Banca</span>
                 {dealerValue && game.dealerCards.length > 0 && (
-                  <span className="animate-pop rounded-full bg-black/25 px-2.5 py-0.5 text-sm font-semibold text-white">
-                    {dealerValue.total}
-                    {(game.phase === "playerTurn" || game.phase === "insurance") ? " + ?" : ""}
+                  <span className="animate-pop rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-sm font-bold text-white">
+                    {dealerValue.total}{(game.phase === "playerTurn" || game.phase === "insurance") ? " + ?" : ""}
                   </span>
                 )}
               </div>
-              <div className="flex min-h-[128px] items-center gap-3">
-                {game.dealerCards.length === 0 ? (
-                  <><EmptyCardSlot /><EmptyCardSlot /></>
-                ) : (
-                  game.dealerCards.map((card, i) => (
-                    <div
-                      key={`${dealKey}-d-${i}-${card.rank}-${card.suit}`}
-                      className="animate-deal"
-                      style={{ marginLeft: i === 0 ? 0 : -18, animationDelay: `${i * 110}ms` }}
-                    >
-                      <CardView card={card} hidden={card.faceUp === false} />
-                    </div>
-                  ))
-                )}
+              <div key={`${dealKey}-dealer`}>
+                <CardFan cards={game.dealerCards} hiddenHole />
               </div>
             </div>
 
-            {/* Centro: seguro, mensaje y resultado */}
-            <div className="flex flex-col items-center gap-2 py-1 text-center">
+            {/* Centro: círculo de apuesta + placa de estado */}
+            <div className="relative z-10 flex flex-col items-center gap-3">
               {game.bet > 0 && (
-                <div className="flex items-center gap-2 rounded-full border border-gold/30 bg-black/25 px-4 py-1.5 text-sm text-gold-soft">
-                  <Image src="/FichaUniversal.png" alt="" width={20} height={20} className="h-5 w-5" />
-                  <span>Apuesta total: <span className="font-semibold text-gold">{formatChips(game.bet)}</span></span>
+                <div className="felt-center-mark flex h-[74px] w-[74px] flex-col items-center justify-center rounded-full sm:h-[84px] sm:w-[84px]">
+                  <span className="text-[9px] font-bold uppercase tracking-[0.16em] text-gold-soft/80">Apuesta</span>
+                  <span className="text-lg font-black text-gold sm:text-xl">{formatChips(game.bet)}</span>
                 </div>
               )}
+
               {canInsurance && (
-                <div className="animate-pop mt-1 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-gold/40 bg-black/35 p-3">
+                <div className="animate-pop flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-gold/40 bg-black/40 px-4 py-2.5 backdrop-blur-sm">
                   <span className="text-sm font-semibold text-gold-soft">¿Seguro contra Blackjack?</span>
                   <button
                     onClick={() => onInsurance(true)}
@@ -376,38 +380,51 @@ export function BlackjackTable({
                   </button>
                 </div>
               )}
-              <p className={`min-h-[28px] text-base font-medium sm:text-lg ${canNext ? resultTextClass(game.result) : "text-emerald-50"}`}>
-                {pending ? "Procesando..." : game.message}
-              </p>
-              {canNext && game.result && (
-                <div key={`${game.sessionId}-${game.balance}`} className="relative flex items-center gap-2">
-                  <span className={`animate-pop rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${resultBadgeClass(game.result)}`}>
-                    {resultLabel(game.result)}
-                    {game.netPayout !== 0 ? ` · ${game.netPayout > 0 ? "+" : ""}${game.netPayout}` : ""}
-                  </span>
-                  {game.netPayout !== 0 && (
-                    <span
-                      className={`animate-float-up pointer-events-none absolute -top-2 text-sm font-bold ${
-                        game.netPayout > 0 ? "text-emerald-300" : "text-rose-300"
-                      }`}
-                    >
-                      {game.netPayout > 0 ? "+" : ""}{game.netPayout} fichas
-                    </span>
-                  )}
-                </div>
-              )}
+
+              <div
+                key={`${game.sessionId ?? "idle"}-${game.phase}-${game.result}`}
+                className={`animate-result flex min-h-[76px] w-full max-w-xl flex-col items-center justify-center gap-1 rounded-2xl border px-4 py-2.5 text-center backdrop-blur-sm ${
+                  canNext
+                    ? "border-gold/25 bg-black/35"
+                    : "border-white/10 bg-black/15"
+                }`}
+              >
+                {pending ? (
+                  <p className="text-sm font-medium text-emerald-50">Procesando jugada...</p>
+                ) : canNext && game.result ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      <span className={`text-lg font-black tracking-wide sm:text-xl ${resultTextClass(game.result)}`}>
+                        {resultHeadline(game.result)}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${
+                          game.netPayout > 0
+                            ? "border-emerald-300/30 bg-emerald-400/20 text-emerald-200"
+                            : game.netPayout < 0
+                              ? "border-rose-300/30 bg-rose-400/20 text-rose-200"
+                              : "border-white/20 bg-white/10 text-white/80"
+                        }`}
+                      >
+                        {game.netPayout > 0 ? "+" : ""}{formatChips(game.netPayout)} fichas
+                      </span>
+                    </div>
+                    <p className="text-xs text-emerald-50/80 sm:text-sm">{game.message}</p>
+                  </>
+                ) : (
+                  <p className="text-sm font-medium text-emerald-50 sm:text-base">{game.message}</p>
+                )}
+              </div>
             </div>
 
             {/* Manos del jugador */}
-            <div className="flex flex-wrap items-end justify-center gap-4">
+            <div className="relative z-10 flex flex-wrap items-end justify-center gap-3 pb-6 sm:gap-5 sm:pb-7">
               {game.hands.length === 0 ? (
-                <div className="flex flex-col items-center gap-3">
-                  <div className="flex min-h-[128px] items-center gap-3">
+                <div className="flex flex-col items-center gap-2">
+                  <div className="flex min-h-[110px] items-center gap-3 sm:min-h-[128px]">
                     <EmptyCardSlot /><EmptyCardSlot />
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium tracking-wide text-emerald-100/80">Tú</span>
-                  </div>
+                  <span className="text-[11px] font-bold uppercase tracking-[0.26em] text-emerald-100/70">Tú</span>
                 </div>
               ) : (
                 game.hands.map((h, hi) => {
@@ -416,43 +433,35 @@ export function BlackjackTable({
                   return (
                     <div
                       key={`${dealKey}-hand-${hi}`}
-                      className={`flex flex-col items-center gap-2 rounded-2xl p-3 transition-all ${
-                        isActive ? "active-hand-glow bg-white/8" : "bg-black/10 opacity-90"
+                      className={`flex flex-col items-center gap-2 rounded-2xl p-2.5 transition-all sm:p-3 ${
+                        isActive ? "active-hand-glow" : "bg-black/10"
                       }`}
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         {game.hands.length > 1 && (
                           <span className="rounded-full bg-black/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-100/80">
                             Mano {hi + 1}
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1 rounded-full border border-gold/25 bg-black/25 px-2 py-0.5 text-[11px] font-semibold text-gold-soft">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-gold/25 bg-black/30 px-2 py-0.5 text-[11px] font-semibold text-gold-soft">
                           <Image src="/FichaUniversal.png" alt="" width={13} height={13} className="h-3.5 w-3.5" />
                           {formatChips(h.bet)}
                         </span>
                         {h.result && (
-                          <span className={`animate-pop rounded-full px-2 py-0.5 text-[11px] font-bold ${resultBadgeClass(h.result)}`}>
+                          <span className={`animate-pop rounded-full border px-2 py-0.5 text-[11px] font-bold ${resultBadgeClass(h.result)}`}>
                             {resultLabel(h.result)}
                           </span>
                         )}
                       </div>
-                      <div className="flex min-h-[128px] items-center gap-3">
-                        {h.cards.map((card, ci) => (
-                          <div
-                            key={`${dealKey}-p-${hi}-${ci}-${card.rank}-${card.suit}`}
-                            className="animate-deal"
-                            style={{ marginLeft: ci === 0 ? 0 : -18, animationDelay: `${(hi * 2 + ci) * 100}ms` }}
-                          >
-                            <CardView card={card} />
-                          </div>
-                        ))}
+                      <div key={`${dealKey}-cards-${hi}`}>
+                        <CardFan cards={h.cards} />
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm font-medium tracking-wide text-emerald-100/80">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-100/75">
                           {isActive ? "Tu turno" : "Tú"}
                         </span>
-                        <span className="rounded-full bg-black/25 px-2.5 py-0.5 text-sm font-semibold text-white">
-                          {hv.total}{hv.soft ? " (suave)" : ""}{hv.bust ? " · pasada" : ""}
+                        <span className="rounded-full bg-black/30 px-2.5 py-0.5 text-sm font-bold text-white">
+                          {hv.total}{hv.soft ? " suave" : ""}{hv.bust ? " · pasada" : ""}
                         </span>
                       </div>
                     </div>
@@ -460,14 +469,31 @@ export function BlackjackTable({
                 })
               )}
             </div>
+
+            {/* Inscripción inferior */}
+            <svg viewBox="0 0 600 44" className="pointer-events-none absolute inset-x-0 bottom-1 h-10 w-full opacity-60" aria-hidden="true">
+              <defs>
+                <path id="allin-arc-bottom" d="M 90 6 Q 300 62 510 6" />
+              </defs>
+              <text fill="#f7d98a" fontSize="11" fontWeight="700" letterSpacing="3" fontFamily="sans-serif">
+                <textPath href="#allin-arc-bottom" startOffset="50%" textAnchor="middle">
+                  DEALER STANDS ON ALL 17s · INSURANCE PAYS 2 TO 1
+                </textPath>
+              </text>
+            </svg>
           </div>
         </section>
 
+        {/* Panel lateral */}
         <aside className="flex flex-col gap-4">
-          <div className="rounded-2xl border border-white/10 bg-panel p-5">
-            <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-muted">Apuesta</h2>
+          <div className="rounded-3xl border border-white/10 bg-panel p-5 shadow-[0_14px_40px_rgba(0,0,0,0.3)]">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold uppercase tracking-[0.2em] text-muted">Tu apuesta</h2>
+              <span className="text-[11px] text-muted/70">Mín. {MIN_BET}</span>
+            </div>
+
             <div className="mt-4 flex items-center gap-3">
-              <Image src="/FichaUniversal.png" alt="" width={44} height={44} className="h-11 w-11" />
+              <Image src="/FichaUniversal.png" alt="" width={44} height={44} className="h-11 w-11 drop-shadow-[0_6px_12px_rgba(0,0,0,0.35)]" />
               <div>
                 <label htmlFor="bet-input" className="sr-only">Importe de la apuesta</label>
                 <input
@@ -481,50 +507,58 @@ export function BlackjackTable({
                   onChange={(e) => setBet(Number(e.target.value))}
                   onFocus={(e) => e.currentTarget.select()}
                   disabled={!canBet}
-                  className="w-28 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xl font-bold text-white outline-none focus:border-gold/60 disabled:border-transparent disabled:bg-transparent disabled:opacity-100"
+                  className="w-28 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-3xl font-black text-white outline-none focus:border-gold/60 disabled:border-transparent disabled:bg-transparent disabled:opacity-100"
                 />
                 <span className="ml-2 text-sm text-muted">fichas</span>
               </div>
             </div>
             <p className="mt-1.5 text-[11px] text-muted/70">
-              Mínimo {formatChips(MIN_BET)} · Máximo tu saldo ({formatChips(game.balance)})
+              Máximo: todo tu saldo ({formatChips(game.balance)} fichas)
             </p>
-            <div className="mt-4 flex flex-wrap gap-2.5">
+
+            <div className="mt-4 flex flex-wrap gap-2">
               {CHIPS.map((chip) => (
                 <button
                   key={chip.value}
                   onClick={() => addChip(chip.value)}
                   disabled={!canBet || selectedBet + chip.value > game.balance}
-                  className="animate-chip-tap group relative rounded-full transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
-                  title={`Añadir ${chip.value}`}
+                  className="animate-chip-tap relative rounded-full transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:scale-100"
+                  title={`Añadir ${chip.value} fichas`}
                 >
                   <Image
                     src={chip.img}
                     alt={`+${chip.value}`}
-                    width={60}
-                    height={60}
-                    className="h-12 w-12 drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)] sm:h-14 sm:w-14"
+                    width={56}
+                    height={56}
+                    className="h-11 w-11 drop-shadow-[0_5px_9px_rgba(0,0,0,0.4)] sm:h-12 sm:w-12"
                   />
-                  <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white/90">
+                  <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white/90">
                     +{chip.value}
                   </span>
                 </button>
               ))}
             </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button onClick={clearBet} disabled={!canBet} className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-40">Limpiar</button>
-              <button onClick={halfBet} disabled={!canBet} className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-40">1/2</button>
-              <button onClick={allIn} disabled={!canBet} className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1.5 text-xs font-semibold text-gold transition hover:bg-gold/20 disabled:opacity-40">All-in</button>
+
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => canBet && setBetAmount(MIN_BET)} disabled={!canBet} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-35">Limpiar</button>
+              <button onClick={() => canBet && setBetAmount(Math.max(MIN_BET, Math.floor(game.balance / 2)))} disabled={!canBet} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-35">1/2</button>
+              <button onClick={() => canBet && setBetAmount(game.balance)} disabled={!canBet} className="flex-1 rounded-lg border border-gold/30 bg-gold/10 px-2 py-1.5 text-xs font-bold text-gold transition hover:bg-gold/20 disabled:opacity-35">All-in</button>
             </div>
+
+            {error && (
+              <p role="alert" className="mt-4 rounded-xl border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-xs text-rose-200">
+                {error}
+              </p>
+            )}
 
             <div className="mt-5 flex flex-col gap-2">
               {canBet && (
                 <button
                   onClick={onDeal}
                   disabled={pending}
-                  className="w-full rounded-xl bg-gold px-4 py-3 text-base font-bold text-[#1a1408] transition hover:bg-gold-soft disabled:opacity-40"
+                  className="w-full rounded-xl bg-gradient-to-b from-gold-soft to-gold px-4 py-3 text-base font-black text-[#1a1408] shadow-[0_6px_20px_rgba(242,193,78,0.25)] transition hover:brightness-105 disabled:opacity-40"
                 >
-                  Repartir
+                  Repartir cartas
                 </button>
               )}
               {canInsurance && (
@@ -579,72 +613,96 @@ export function BlackjackTable({
                 </>
               )}
               {canNext && (
-                <button onClick={onNewRound} className="w-full rounded-xl bg-gold px-4 py-3 text-base font-bold text-[#1a1408] transition hover:bg-gold-soft">
+                <button onClick={onNewRound} className="w-full rounded-xl bg-gradient-to-b from-gold-soft to-gold px-4 py-3 text-base font-black text-[#1a1408] shadow-[0_6px_20px_rgba(242,193,78,0.25)] transition hover:brightness-105">
                   Nueva mano
                 </button>
+              )}
+              {needsRescue && (
+                <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-center">
+                  <p className="text-xs text-emerald-100/80">
+                    Te quedaste sin fichas para apostar.
+                  </p>
+                  <div className="mt-2">{rescueButton}</div>
+                </div>
               )}
             </div>
           </div>
 
-          {broke && rescuePanel}
+          {/* Pestañas de historial / movimientos / reglas */}
+          <div className="rounded-3xl border border-white/10 bg-panel/70 p-4">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-black/25 p-1 text-xs">
+              {([
+                ["history", "Manos"],
+                ["txs", "Fichas"],
+                ["rules", "Reglas"],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  onClick={() => setTab(key)}
+                  className={`rounded-lg px-2 py-1.5 font-semibold transition ${
+                    tab === key ? "bg-white/10 text-white shadow-sm" : "text-muted hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-          <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
-            <h3 className="font-semibold text-white/90">Historial reciente</h3>
-            {history.length === 0 ? (
-              <p className="mt-3 text-muted/80">Aún no hay manos jugadas.</p>
-            ) : (
-              <ul className="mt-3 space-y-2">
-                {history.map((h) => (
-                  <li key={h.id} className="flex items-center justify-between gap-3 text-xs">
-                    <span className="inline-flex items-center gap-1.5 text-muted">
-                      <Image src="/FichaUniversal.png" alt="" width={14} height={14} className="h-3.5 w-3.5" />
-                      {formatChips(h.bet)}
-                    </span>
-                    <span className={resultTextClass(h.result)}>{resultLabel(h.result)}</span>
-                    <span className={h.payout > 0 ? "text-emerald-300" : h.payout < 0 ? "text-rose-300" : "text-white/70"}>
-                      {h.payout > 0 ? "+" : ""}{h.payout}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
-            <h3 className="font-semibold text-white/90">Movimientos de fichas</h3>
-            {txs.length === 0 ? (
-              <p className="mt-3 text-muted/80">Sin movimientos todavía.</p>
-            ) : (
-              <ul className="mt-3 space-y-2">
-                {txs.map((t) => (
-                  <li key={t.id} className="flex items-center justify-between gap-3 text-xs">
-                    <span className="truncate text-muted">{t.note ?? t.type}</span>
-                    <span className={t.amount > 0 ? "shrink-0 font-semibold text-emerald-300" : "shrink-0 font-semibold text-rose-300"}>
-                      {t.amount > 0 ? "+" : ""}{formatChips(t.amount)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-white/10 bg-panel/60 p-5 text-sm text-muted">
-            <h3 className="font-semibold text-white/90">Opciones de blackjack</h3>
-            <ul className="mt-3 space-y-2 list-disc pl-4 marker:text-gold/70">
-              <li>Apuesta mínima de {MIN_BET} fichas y sin límite superior: puedes apostar todo tu saldo.</li>
-              <li>Acércate a 21 sin pasarte. La banca pide hasta 17.</li>
-              <li><span className="text-white/85">Doblar</span>: duplica la apuesta, recibes 1 carta y te plantas.</li>
-              <li><span className="text-white/85">Dividir</span>: separa un par en hasta 4 manos.</li>
-              <li><span className="text-white/85">Rendirse</span>: recuperas la mitad con 2 cartas.</li>
-              <li><span className="text-white/85">Seguro</span>: si la banca muestra un As, asegúrate por la mitad (paga 2:1).</li>
-              <li>Blackjack paga 3 a 2. Si bajas de {MIN_BET} fichas, puedes pedir un rescate de {RESCUE_BALANCE} cada 24 h.</li>
-            </ul>
+            <div className="mt-3 min-h-[132px] text-sm text-muted">
+              {tab === "history" && (
+                history.length === 0 ? (
+                  <p className="text-muted/80">Aún no hay manos jugadas.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {history.map((h) => (
+                      <li key={h.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Image src="/FichaUniversal.png" alt="" width={14} height={14} className="h-3.5 w-3.5" />
+                          {formatChips(h.bet)}
+                        </span>
+                        <span className={resultTextClass(h.result)}>{resultLabel(h.result)}</span>
+                        <span className={h.payout > 0 ? "text-emerald-300" : h.payout < 0 ? "text-rose-300" : "text-white/70"}>
+                          {h.payout > 0 ? "+" : ""}{h.payout}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              )}
+              {tab === "txs" && (
+                txs.length === 0 ? (
+                  <p className="text-muted/80">Sin movimientos todavía.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {txs.map((t) => (
+                      <li key={t.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate">{t.note ?? t.type}</span>
+                        <span className={t.amount > 0 ? "shrink-0 font-semibold text-emerald-300" : "shrink-0 font-semibold text-rose-300"}>
+                          {t.amount > 0 ? "+" : ""}{formatChips(t.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              )}
+              {tab === "rules" && (
+                <ul className="space-y-2 pl-4 text-xs list-disc marker:text-gold/70">
+                  <li>Apuesta mínima {MIN_BET} fichas y máximo todo tu saldo.</li>
+                  <li>Acércate a 21 sin pasarte; la banca se planta en 17.</li>
+                  <li><span className="text-white/85">Doblar</span>: duplica y recibes 1 carta.</li>
+                  <li><span className="text-white/85">Dividir</span>: pares en hasta 4 manos.</li>
+                  <li><span className="text-white/85">Rendirse</span>: recuperas la mitad.</li>
+                  <li><span className="text-white/85">Seguro</span> con As de la banca (paga 2:1).</li>
+                  <li>Blackjack paga 3:2. Si bajas de {MIN_BET}, rescate de {RESCUE_BALANCE} fichas.</li>
+                </ul>
+              )}
+            </div>
           </div>
         </aside>
       </main>
 
-      <footer className="pb-2 text-center text-xs text-muted/70">
-        All In — proyecto de entretenimiento. Sin dinero real.
+      <footer className="pb-1 text-center text-xs text-muted/70">
+        All In — proyecto de entretenimiento. Fichas ficticias, sin dinero real.
       </footer>
     </div>
   );

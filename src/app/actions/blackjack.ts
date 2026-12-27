@@ -2,13 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import {
-  requirePlayer,
-  MIN_BET,
-  RESCUE_BALANCE,
-  RESCUE_COOLDOWN_MS,
-  rescueAvailability,
-} from "@/lib/player";
+import { requirePlayer, MIN_BET, RESCUE_BALANCE } from "@/lib/player";
 import {
   createGame,
   placeBet,
@@ -90,35 +84,16 @@ function parseState(raw: string): BlackjackState {
   return JSON.parse(raw) as BlackjackState;
 }
 
-export async function getMe(): Promise<{
-  balance: number;
-  username: string;
-  canRescue: boolean;
-  rescueAvailableAt: string | null;
-}> {
+export async function getMe(): Promise<{ balance: number; username: string }> {
   const player = await requirePlayer();
-  const { canRescue, availableAt } = rescueAvailability(player);
-  return {
-    balance: player.balance,
-    username: player.username!,
-    canRescue,
-    rescueAvailableAt: availableAt,
-  };
+  return { balance: player.balance, username: player.username! };
 }
 
-/** Small rescue only when the player cannot make the minimum bet, at most once every 24h. */
-export async function requestRescue(): Promise<{
-  balance: number;
-  amount: number;
-  rescueAvailableAt: string | null;
-}> {
+/** Small rescue whenever the player cannot make the minimum bet. */
+export async function requestRescue(): Promise<{ balance: number; amount: number }> {
   const player = await requirePlayer();
-  const { canRescue, availableAt } = rescueAvailability(player);
   if (player.balance >= MIN_BET) {
     throw new Error("El rescate solo está disponible si tienes menos de 10 fichas.");
-  }
-  if (!canRescue) {
-    throw new Error("Ya usaste el rescate. Vuelve a intentarlo pasadas 24 horas.");
   }
 
   const amount = RESCUE_BALANCE - player.balance;
@@ -129,7 +104,7 @@ export async function requestRescue(): Promise<{
     });
     const p = await tx.player.update({
       where: { id: player.id },
-      data: { balance: RESCUE_BALANCE, lastRescueAt: new Date() },
+      data: { balance: RESCUE_BALANCE },
     });
     await tx.transaction.create({
       data: {
@@ -145,11 +120,7 @@ export async function requestRescue(): Promise<{
 
   revalidatePath("/");
   revalidatePath("/blackjack");
-  return {
-    balance: updated.balance,
-    amount,
-    rescueAvailableAt: availableAt ?? new Date(Date.now() + RESCUE_COOLDOWN_MS).toISOString(),
-  };
+  return { balance: updated.balance, amount };
 }
 
 export async function startHand(bet: number): Promise<PublicGameState> {

@@ -10,47 +10,44 @@ const SUIT_SYMBOL: Record<Card["suit"], string> = {
   clubs: "♣",
 };
 
-export function CardView({
-  card,
-  hidden = false,
-}: {
-  card: Card;
-  hidden?: boolean;
-  delay?: number;
-}) {
+export function CardView({ card, hidden = false }: { card: Card; hidden?: boolean }) {
   const faceDown = hidden || card.faceUp === false;
   const red = !faceDown && isRed(card.suit);
   const symbol = SUIT_SYMBOL[card.suit];
 
   return (
-    <div className="relative h-[112px] w-[78px] select-none [perspective:600px] sm:h-[128px] sm:w-[90px]">
+    <div className="relative h-[110px] w-[76px] select-none [perspective:700px] sm:h-[128px] sm:w-[90px]">
       <div
         key={faceDown ? "down" : "up"}
-        className={`relative h-full w-full rounded-xl border shadow-[0_8px_24px_rgba(0,0,0,0.35)] ${
-          faceDown ? "" : "animate-pop"
-        } ${
+        className={`relative h-full w-full overflow-hidden rounded-xl border shadow-[0_10px_22px_rgba(0,0,0,0.42)] ${
           faceDown
-            ? "border-[#2a4a7a] bg-[#162a4a]"
-            : "border-[#d7dbe3] bg-[#fafaf7]"
+            ? "border-[#c9a24a]/60 bg-[#142b52]"
+            : "animate-pop border-[#d6dae2] bg-gradient-to-br from-white via-[#fbfaf6] to-[#f1eee6]"
         }`}
       >
         {faceDown ? (
-          <div className="absolute inset-0 rounded-xl overflow-hidden">
-            <div className="absolute inset-[5px] rounded-lg border border-[#3a5f96] bg-[repeating-linear-gradient(45deg,#1a345c,#1a345c_6px,#183056_6px,#183056_12px)]" />
+          <>
+            <div className="absolute inset-[5px] rounded-lg border border-[#f2c14e]/45 bg-[repeating-linear-gradient(45deg,#173864,#173864_6px,#1c4070_6px,#1c4070_12px)]" />
             <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-gold/70 text-2xl font-black">A</span>
+              <div className="flex h-9 w-9 items-center justify-center rounded-full border border-gold/70 bg-[#102544]/90 text-gold shadow-[0_0_12px_rgba(242,193,78,0.25)]">
+                <span className="text-base font-black">A</span>
+              </div>
             </div>
-          </div>
+          </>
         ) : (
-          <div className={`flex h-full flex-col justify-between p-2 ${red ? "text-[#d93645]" : "text-[#1a1f2b]"}`}>
-            <div className="leading-none">
-              <div className="text-[15px] font-bold">{card.rank}</div>
-              <div className="text-[13px] -mt-0.5">{symbol}</div>
+          <div
+            className={`flex h-full flex-col justify-between p-2 leading-none ${
+              red ? "text-[#d93645]" : "text-[#1b2230]"
+            }`}
+          >
+            <div>
+              <div className="text-[15px] font-extrabold sm:text-[16px]">{card.rank}</div>
+              <div className="-mt-0.5 text-[13px]">{symbol}</div>
             </div>
-            <div className="self-center text-3xl leading-none">{symbol}</div>
-            <div className="self-end rotate-180 leading-none">
-              <div className="text-[15px] font-bold">{card.rank}</div>
-              <div className="text-[13px] -mt-0.5">{symbol}</div>
+            <div className="self-center text-[34px] leading-none opacity-90 sm:text-[38px]">{symbol}</div>
+            <div className="self-end rotate-180 text-right">
+              <div className="text-[15px] font-extrabold sm:text-[16px]">{card.rank}</div>
+              <div className="-mt-0.5 text-[13px]">{symbol}</div>
             </div>
           </div>
         )}
@@ -61,6 +58,6 @@ export function CardView({
 
 export function EmptyCardSlot() {
   return (
-    <div className="h-[112px] w-[78px] sm:h-[128px] sm:w-[90px] rounded-xl border border-dashed border-white/15 bg-white/[0.03]" />
+    <div className="h-[110px] w-[76px] rounded-xl border border-dashed border-gold-soft/20 bg-black/10 sm:h-[128px] sm:w-[90px]" />
   );
 }
