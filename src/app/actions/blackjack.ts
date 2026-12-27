@@ -282,10 +282,16 @@ export async function insuranceHand(sessionId: string, take: boolean): Promise<P
 
 export async function getActiveHand(): Promise<PublicGameState | null> {
   const player = await requirePlayer();
-  const session = await prisma.gameSession.findFirst({
-    where: { playerId: player.id, game: "blackjack", status: "active" },
-    orderBy: { createdAt: "desc" },
-  });
+  // Si no hay mano en curso, muestra la última mano liquidada para no perder el resultado al recargar.
+  const session =
+    (await prisma.gameSession.findFirst({
+      where: { playerId: player.id, game: "blackjack", status: "active" },
+      orderBy: { createdAt: "desc" },
+    })) ??
+    (await prisma.gameSession.findFirst({
+      where: { playerId: player.id, game: "blackjack", status: "settled" },
+      orderBy: { createdAt: "desc" },
+    }));
   if (!session) return null;
   const state = { ...parseState(session.state), balance: player.balance };
   return toPublic(state, session.id);

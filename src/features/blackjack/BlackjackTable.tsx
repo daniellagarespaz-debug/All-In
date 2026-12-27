@@ -17,6 +17,7 @@ import {
   playChip,
   playWin,
   playLose,
+  playPush,
 } from "@/lib/sound";
 import type { PublicGameState, HistoryItem, TransactionItem } from "@/app/actions/blackjack";
 import {
@@ -45,8 +46,10 @@ const CHIPS = [
 
 const MIN_BET = 10;
 const RESCUE_BALANCE = 100;
-const DEAL_STEP_MS = 170;
-const HOLE_FLIP_OFFSET_MS = 260;
+const DEAL_STEP_MS = 360;
+const FLIGHT_DURATION_MS = 850;
+const HOLE_FLIP_OFFSET_MS = 360;
+const BASE_REVEAL_MS = 900;
 
 function formatChips(n: number) {
   return n.toLocaleString("es-ES");
@@ -112,8 +115,14 @@ export function BlackjackTable({
   const [game, setGame] = useState<PublicGameState>(emptyState(initialBalance));
   const gameRef = useRef<PublicGameState>(game);
   const shoeRef = useRef<HTMLDivElement | null>(null);
+  // El saldo llega desde el servidor y cambia tras cada jugada; lo fijamos al montar
+  // para que la revalidación no reinicie la carga ni corte la animación en curso.
+  const [mountBalance] = useState(initialBalance);
   const [flight, setFlight] = useState<FlightPlan>({ batch: 0, delays: {} });
-  const [betAmount, setBetAmount] = useState(Math.min(25, Math.max(MIN_BET, initialBalance)));
+  const [revealDone, setRevealDone] = useState(true);
+  const [revealLabel, setRevealLabel] = useState("");
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [betAmount, setBetAmount] = useState(Math.min(25, Math.max(MIN_BET, mountBalance)));
   const [ready, setReady] = useState(false);
   const [pending, startTransition] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -126,30 +135,63 @@ export function BlackjackTable({
     setGame(next);
   }
 
+  function cancelReveal() {
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = null;
+    setRevealDone(true);
+    setRevealLabel("");
+  }
+
+  /** Mantiene oculto el veredicto hasta que terminen el giro y los vuelos de la banca. */
+  function scheduleReveal(ms: number, verdict: string | null, label: string) {
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    setRevealDone(false);
+    setRevealLabel(label);
+    revealTimerRef.current = setTimeout(() => {
+      revealTimerRef.current = null;
+      setRevealDone(true);
+      setRevealLabel("");
+      if (!isSoundEnabled()) return;
+      if (verdict === "win" || verdict === "blackjack") playWin();
+      else if (verdict === "lose" || verdict === "surrender") playLose();
+      else if (verdict === "push") playPush();
+    }, ms);
+  }
+
   /** Reparte carta por carta desde la zapatilla y sincroniza el sonido con cada llegada. */
   function animateTransition(prev: PublicGameState, next: PublicGameState) {
     const newDeals = computeNewDeals(prev, next);
     const holeReveal =
       prev.dealerCards.some((c) => c.faceUp === false) &&
       next.dealerCards.every((c) => c.faceUp !== false);
-    if (newDeals.length === 0 && !holeReveal) return;
+    const verdict = next.phase === "settled" ? next.result : null;
+    if (newDeals.length === 0 && !holeReveal && !verdict) return;
 
     const baseOffset = holeReveal ? HOLE_FLIP_OFFSET_MS : 0;
     const delays: Record<string, number> = {};
     newDeals.forEach((slot, i) => {
       delays[slot.key] = baseOffset + i * DEAL_STEP_MS;
     });
-    setFlight((f) => ({ batch: f.batch + 1, delays }));
+    if (newDeals.length > 0 || holeReveal) {
+      setFlight((f) => ({ batch: f.batch + 1, delays }));
+    }
 
     if (isSoundEnabled()) {
       if (holeReveal) playCardFlip(0);
       newDeals.forEach((_, i) => playCardDeal(baseOffset + i * DEAL_STEP_MS));
-      if (next.phase === "settled" && next.result) {
-        const tail = baseOffset + newDeals.length * DEAL_STEP_MS + 220;
-        if (next.result === "win" || next.result === "blackjack") playWin(tail);
-        else if (next.result === "lose" || next.result === "surrender") playLose(tail);
-      }
     }
+
+    const sequenceMs = Math.max(
+      BASE_REVEAL_MS,
+      baseOffset + newDeals.length * DEAL_STEP_MS + FLIGHT_DURATION_MS + 140,
+    );
+    scheduleReveal(
+      sequenceMs,
+      verdict,
+      verdict
+        ? "La banca descubre sus cartas..."
+        : "El croupier reparte las cartas...",
+    );
   }
 
   async function refreshLists() {
@@ -173,9 +215,9 @@ export function BlackjackTable({
           applyGame(active);
         } else {
           applyGame({
-            ...emptyState(initialBalance),
+            ...emptyState(mountBalance),
             message:
-              initialBalance >= MIN_BET
+              mountBalance >= MIN_BET
                 ? "Elige tu apuesta para empezar."
                 : `Sin fichas para apostar. Recibe ${RESCUE_BALANCE} fichas de rescate y sigue jugando.`,
           });
@@ -193,8 +235,11 @@ export function BlackjackTable({
     })();
     return () => {
       mounted = false;
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
     };
-  }, [initialBalance]);
+    // Solo al montar: el saldo del servidor cambia en cada jugada y no debe recargar la mesa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const selectedBet = Math.max(MIN_BET, Math.min(betAmount, game.balance));
 
@@ -207,11 +252,11 @@ export function BlackjackTable({
     return handValue(visible);
   }, [game.dealerCards, game.phase]);
 
-  const canBet = ready && !pending && game.phase === "betting" && game.balance >= MIN_BET;
-  const canAct = ready && !pending && game.phase === "playerTurn" && !!game.sessionId;
-  const canInsurance = ready && !pending && game.phase === "insurance" && !!game.sessionId;
-  const canNext = ready && !pending && game.phase === "settled";
-  const needsRescue = ready && !pending && game.balance < MIN_BET;
+  const canBet = ready && !pending && revealDone && game.phase === "betting" && game.balance >= MIN_BET;
+  const canAct = ready && !pending && revealDone && game.phase === "playerTurn" && !!game.sessionId;
+  const canInsurance = ready && !pending && revealDone && game.phase === "insurance" && !!game.sessionId;
+  const canNext = ready && !pending && revealDone && game.phase === "settled";
+  const needsRescue = ready && !pending && revealDone && game.balance < MIN_BET;
   const insuranceCost = Math.floor((game.hands[0]?.bet ?? 0) / 2);
 
   function runAction(fn: () => Promise<PublicGameState>) {
@@ -263,6 +308,7 @@ export function BlackjackTable({
   }
   function onNewRound() {
     setError(null);
+    cancelReveal();
     const g = gameRef.current;
     applyGame({
       ...g,
@@ -288,6 +334,7 @@ export function BlackjackTable({
   }
   function onRescue() {
     setError(null);
+    cancelReveal();
     playChip();
     startTransition(async () => {
       try {
@@ -386,7 +433,12 @@ export function BlackjackTable({
               className="pointer-events-none absolute right-4 top-4 z-20 flex flex-col items-center gap-1.5 sm:right-8 sm:top-5"
               aria-hidden="true"
             >
-              <div className="shoe-stack relative h-[62px] w-[44px] rounded-lg border border-[#c9a24a]/60 bg-[#142b52] sm:h-[70px] sm:w-[50px]">
+              <div
+                key={flight.batch}
+                className={`shoe-stack relative h-[62px] w-[44px] rounded-lg border border-[#c9a24a]/60 bg-[#142b52] sm:h-[70px] sm:w-[50px] ${
+                  flight.batch > 0 ? "shoe-deal" : ""
+                }`}
+              >
                 <div className="absolute inset-[4px] rounded-md border border-[#f2c14e]/40 bg-[repeating-linear-gradient(45deg,#173864,#173864_6px,#1c4070_6px,#1c4070_12px)]" />
                 <div className="absolute inset-0 flex items-center justify-center">
                   <div className="flex h-7 w-7 items-center justify-center rounded-full border border-gold/70 bg-[#102544]/90 text-xs font-black text-gold">
@@ -403,7 +455,7 @@ export function BlackjackTable({
             <div className="relative z-10 flex flex-col items-center gap-2 pt-7 sm:pt-8">
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-[0.28em] text-emerald-100/75">Banca</span>
-                {dealerValue && game.dealerCards.length > 0 && (
+                {dealerValue && game.dealerCards.length > 0 && revealDone && (
                   <span className="animate-pop rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-sm font-bold text-white">
                     {dealerValue.total}{(game.phase === "playerTurn" || game.phase === "insurance") ? " + ?" : ""}
                   </span>
@@ -441,7 +493,7 @@ export function BlackjackTable({
               )}
 
               <div
-                key={`${game.sessionId ?? "idle"}-${game.phase}-${game.result}`}
+                key={`${game.sessionId ?? "idle"}-${game.phase}-${game.result}-${revealDone}`}
                 className={`animate-result flex min-h-[76px] w-full max-w-xl flex-col items-center justify-center gap-1 rounded-2xl border px-4 py-2.5 text-center backdrop-blur-sm ${
                   canNext
                     ? "border-gold/25 bg-black/35"
@@ -450,6 +502,11 @@ export function BlackjackTable({
               >
                 {pending ? (
                   <p className="text-sm font-medium text-emerald-50">Procesando jugada...</p>
+                ) : !revealDone ? (
+                  <p className="flex items-center gap-2 text-sm font-medium text-gold-soft">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-gold" />
+                    {revealLabel}
+                  </p>
                 ) : canNext && game.result ? (
                   <>
                     <div className="flex flex-wrap items-center justify-center gap-2.5">

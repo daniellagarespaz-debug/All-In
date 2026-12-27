@@ -8,7 +8,7 @@ Casino virtual de entretenimiento con **fichas ficticias** (sin dinero real, sin
 - **Blackjack** contra la banca con todas las opciones habituales:
   - Pedir, plantarse, **doblar**, **dividir pares** (hasta 4 manos), **rendirse** y **seguro** contra Blackjack.
   - Banca que pide hasta 17, Blackjack natural 3:2, comprobación de Blackjack natural de la banca.
-  - **Reparto animado desde la zapatilla**: cada carta vuela una a una desde el croupier hasta su casilla, con giro 3D al descubrir la carta tapada y sonido sintetizado de cartas, fichas y resultados (Web Audio, sin archivos externos; se puede silenciar desde la cabecera). Todo respeta `prefers-reduced-motion`.
+  - **Reparto animado desde la zapatilla**: cada carta vuela una a una, a ritmo pausado (850 ms por carta, escalonadas 360 ms), desde la zapatilla del croupier hasta su casilla, con un pequeño movimiento de la zapatilla al sacar cada carta. La carta tapada gira en 3D y el veredicto no aparece hasta que termina el revelado (incluidos los empates), así siempre se ve lo ocurrido. Sonido sintetizado de cartas, fichas y resultados (Web Audio, sin archivos externos; se puede silenciar desde la cabecera). Todo respeta `prefers-reduced-motion`.
 - **Saldo e historial persistentes**: cada apuesta, pago, seguro, rescate y saldo inicial queda registrado en `Transaction`. Al entrar se recupera exactamente el saldo y el historial guardados.
 - **Apuestas sin techo fijo**: mínimo de 10 fichas; el máximo es todo tu saldo, así que al empezar puedes apostar hasta 1.000 y, si ganas más fichas, puedes apostar cantidades mayores.
 - **Rescate pequeño**: si bajas de 10 fichas puedes solicitar **100 fichas** gratis cuando quieras (nunca recarga el saldo completo ni requiere espera).

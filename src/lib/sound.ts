@@ -182,6 +182,16 @@ export function playWin(delayMs = 0) {
   });
 }
 
+/** Dos notas neutras y suaves al empatar. */
+export function playPush(delayMs = 0) {
+  if (!enabled) return;
+  const ac = audio();
+  if (!ac) return;
+  const t = ac.currentTime + delayMs / 1000;
+  tone(ac, t, 440, 0.04, 0.2, "triangle");
+  tone(ac, t + 0.1, 392, 0.035, 0.24, "triangle");
+}
+
 /** Dos notas graves y discretas al perder. */
 export function playLose(delayMs = 0) {
   if (!enabled) return;

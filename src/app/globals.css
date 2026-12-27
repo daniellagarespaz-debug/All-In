@@ -97,21 +97,41 @@ body {
 /* Carta que sale de la zapatilla y aterriza en su casilla, una a una */
 @keyframes card-flight {
   0% {
-    opacity: 0.9;
+    opacity: 0.95;
     transform: translate(var(--from-x, 0px), var(--from-y, -120px))
-      rotate(var(--from-rot, -16deg)) scale(0.82);
+      rotate(var(--from-rot, -16deg)) scale(0.78);
   }
-  58% {
+  45% {
     opacity: 1;
     transform: translate(
-        calc(var(--from-x, 0px) * 0.28),
-        calc(var(--from-y, -120px) * 0.28 - 18px)
+        calc(var(--from-x, 0px) * 0.42),
+        calc(var(--from-y, -120px) * 0.42 - 34px)
       )
-      rotate(calc(var(--from-rot, -16deg) * 0.28)) scale(0.97);
+      rotate(calc(var(--from-rot, -16deg) * 0.4)) scale(0.95);
+  }
+  85% {
+    opacity: 1;
+    transform: translate(
+        calc(var(--from-x, 0px) * 0.06),
+        calc(var(--from-y, -120px) * 0.06 - 5px)
+      )
+      rotate(1.5deg) scale(1.02);
   }
   100% {
     opacity: 1;
     transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+}
+
+/* Versión reducida para prefers-reduced-motion: sin arco ni giro, pero el recorrido sigue siendo visible */
+@keyframes card-flight-simple {
+  from {
+    opacity: 1;
+    transform: translate(var(--from-x, 0px), var(--from-y, -120px)) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
   }
 }
 
@@ -120,7 +140,7 @@ body {
 }
 
 .card-flight {
-  animation: card-flight 430ms cubic-bezier(0.22, 0.72, 0.25, 1) var(--deal-delay, 0ms) both;
+  animation: card-flight 850ms cubic-bezier(0.24, 0.7, 0.24, 1) var(--deal-delay, 0ms) both;
 }
 
 .card-slot {
@@ -137,7 +157,7 @@ body {
   height: 100%;
   width: 100%;
   transform-style: preserve-3d;
-  transition: transform 480ms cubic-bezier(0.2, 0.78, 0.25, 1);
+  transition: transform 560ms cubic-bezier(0.2, 0.78, 0.25, 1);
 }
 
 .card-flipper.is-face-up {
@@ -157,6 +177,25 @@ body {
 .shoe-stack {
   transform: rotate(-11deg);
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* Pequeño movimiento de la zapatilla cada vez que el croupier saca una carta */
+@keyframes shoe-kick {
+  0%,
+  100% {
+    transform: rotate(-11deg);
+  }
+  12% {
+    transform: rotate(-17deg) translate(-4px, 5px);
+    box-shadow: 0 12px 30px rgba(242, 193, 78, 0.35);
+  }
+  30% {
+    transform: rotate(-11deg);
+  }
+}
+
+.shoe-deal {
+  animation: shoe-kick 1.1s ease-out both;
 }
 
 .shoe-stack::before,
@@ -269,7 +308,9 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card-flight,
+  .card-flight {
+    animation: card-flight-simple 750ms ease-out var(--deal-delay, 0ms) both;
+  }
   .animate-pop,
   .animate-result,
   .animate-chip-tap,
@@ -280,7 +321,10 @@ body {
   .card-waiting {
     opacity: 1;
   }
+  .shoe-deal {
+    animation: none;
+  }
   .card-flipper {
-    transition: none;
+    transition-duration: 220ms;
   }
 }
