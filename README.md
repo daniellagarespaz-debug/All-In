@@ -8,7 +8,7 @@ Casino virtual de entretenimiento con **fichas ficticias** (sin dinero real, sin
 - **Blackjack** contra la banca con todas las opciones habituales:
   - Pedir, plantarse, **doblar**, **dividir pares** (hasta 4 manos), **rendirse** y **seguro** contra Blackjack.
   - Banca que pide hasta 17, Blackjack natural 3:2, comprobación de Blackjack natural de la banca.
-  - Animaciones de reparto, fichas, resultados y mesas con soporte para `prefers-reduced-motion`.
+  - **Reparto animado desde la zapatilla**: cada carta vuela una a una desde el croupier hasta su casilla, con giro 3D al descubrir la carta tapada y sonido sintetizado de cartas, fichas y resultados (Web Audio, sin archivos externos; se puede silenciar desde la cabecera). Todo respeta `prefers-reduced-motion`.
 - **Saldo e historial persistentes**: cada apuesta, pago, seguro, rescate y saldo inicial queda registrado en `Transaction`. Al entrar se recupera exactamente el saldo y el historial guardados.
 - **Apuestas sin techo fijo**: mínimo de 10 fichas; el máximo es todo tu saldo, así que al empezar puedes apostar hasta 1.000 y, si ganas más fichas, puedes apostar cantidades mayores.
 - **Rescate pequeño**: si bajas de 10 fichas puedes solicitar **100 fichas** gratis cuando quieras (nunca recarga el saldo completo ni requiere espera).
@@ -76,8 +76,9 @@ npx prisma generate       # regenerar el cliente Prisma
 
 - `src/engine/cards/` — baraja, barajado y reparto.
 - `src/engine/blackjack/` — reglas y máquina de estados (multi-mano, doble, split, rendición, seguro).
-- `src/features/blackjack/` — UI de la mesa.
-- `src/components/` — logo, cartas y formularios de cuenta.
+- `src/features/blackjack/` — UI de la mesa, abanico y animación de reparto (`CardFan.tsx`).
+- `src/components/` — logo, cartas con giro 3D, control de sonido y formularios de cuenta.
+- `src/lib/sound.ts` — efectos sintetizados con Web Audio API.
 - `src/app/actions/` — server actions (autenticación, apuestas, manos, saldo e historial).
 - `src/app/login/`, `src/app/register/` — pantallas de acceso y registro.
 - `src/lib/` — cliente Prisma y sesión de jugador.

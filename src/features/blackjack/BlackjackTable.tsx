@@ -1,11 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Image from "next/image";
-import { CardView, EmptyCardSlot } from "@/components/CardView";
+import { EmptyCardSlot } from "@/components/CardView";
 import { LogoMark } from "@/components/Logo";
 import { AuthHeader } from "@/components/AuthHeader";
+import { SoundToggle } from "@/components/SoundToggle";
 import { handValue } from "@/engine/blackjack/rules";
+import { CardFan, computeNewDeals, type FlightPlan } from "./CardFan";
+import {
+  initSound,
+  unlockSound,
+  isSoundEnabled,
+  playCardDeal,
+  playCardFlip,
+  playChip,
+  playWin,
+  playLose,
+} from "@/lib/sound";
 import type { PublicGameState, HistoryItem, TransactionItem } from "@/app/actions/blackjack";
 import {
   getActiveHand,
@@ -33,6 +45,8 @@ const CHIPS = [
 
 const MIN_BET = 10;
 const RESCUE_BALANCE = 100;
+const DEAL_STEP_MS = 170;
+const HOLE_FLIP_OFFSET_MS = 260;
 
 function formatChips(n: number) {
   return n.toLocaleString("es-ES");
@@ -88,33 +102,6 @@ function resultHeadline(r: string | null) {
   return "";
 }
 
-function CardFan({ cards, hiddenHole = false }: { cards: PublicGameState["dealerCards"]; hiddenHole?: boolean }) {
-  if (cards.length === 0) return (
-    <div className="flex min-h-[110px] items-center gap-3 sm:min-h-[128px]">
-      <EmptyCardSlot /><EmptyCardSlot />
-    </div>
-  );
-  const mid = (cards.length - 1) / 2;
-  return (
-    <div className="flex min-h-[110px] items-center justify-center sm:min-h-[128px]">
-      {cards.map((card, i) => (
-        <div
-          key={`${i}-${card.rank}-${card.suit}`}
-          className="animate-deal"
-          style={{
-            marginLeft: i === 0 ? 0 : -20,
-            animationDelay: `${i * 110}ms`,
-            transform: `rotate(${(i - mid) * 2.4}deg)`,
-            zIndex: i,
-          }}
-        >
-          <CardView card={card} hidden={hiddenHole && card.faceUp === false} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function BlackjackTable({
   username,
   initialBalance,
@@ -123,14 +110,47 @@ export function BlackjackTable({
   initialBalance: number;
 }) {
   const [game, setGame] = useState<PublicGameState>(emptyState(initialBalance));
+  const gameRef = useRef<PublicGameState>(game);
+  const shoeRef = useRef<HTMLDivElement | null>(null);
+  const [flight, setFlight] = useState<FlightPlan>({ batch: 0, delays: {} });
   const [betAmount, setBetAmount] = useState(Math.min(25, Math.max(MIN_BET, initialBalance)));
   const [ready, setReady] = useState(false);
   const [pending, startTransition] = useTransition();
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [txs, setTxs] = useState<TransactionItem[]>([]);
-  const [dealKey, setDealKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"history" | "txs" | "rules">("history");
+
+  function applyGame(next: PublicGameState) {
+    gameRef.current = next;
+    setGame(next);
+  }
+
+  /** Reparte carta por carta desde la zapatilla y sincroniza el sonido con cada llegada. */
+  function animateTransition(prev: PublicGameState, next: PublicGameState) {
+    const newDeals = computeNewDeals(prev, next);
+    const holeReveal =
+      prev.dealerCards.some((c) => c.faceUp === false) &&
+      next.dealerCards.every((c) => c.faceUp !== false);
+    if (newDeals.length === 0 && !holeReveal) return;
+
+    const baseOffset = holeReveal ? HOLE_FLIP_OFFSET_MS : 0;
+    const delays: Record<string, number> = {};
+    newDeals.forEach((slot, i) => {
+      delays[slot.key] = baseOffset + i * DEAL_STEP_MS;
+    });
+    setFlight((f) => ({ batch: f.batch + 1, delays }));
+
+    if (isSoundEnabled()) {
+      if (holeReveal) playCardFlip(0);
+      newDeals.forEach((_, i) => playCardDeal(baseOffset + i * DEAL_STEP_MS));
+      if (next.phase === "settled" && next.result) {
+        const tail = baseOffset + newDeals.length * DEAL_STEP_MS + 220;
+        if (next.result === "win" || next.result === "blackjack") playWin(tail);
+        else if (next.result === "lose" || next.result === "surrender") playLose(tail);
+      }
+    }
+  }
 
   async function refreshLists() {
     try {
@@ -143,15 +163,16 @@ export function BlackjackTable({
   }
 
   useEffect(() => {
+    initSound();
     let mounted = true;
     (async () => {
       try {
         const active = await getActiveHand();
         if (!mounted) return;
         if (active) {
-          setGame(active);
+          applyGame(active);
         } else {
-          setGame({
+          applyGame({
             ...emptyState(initialBalance),
             message:
               initialBalance >= MIN_BET
@@ -193,13 +214,14 @@ export function BlackjackTable({
   const needsRescue = ready && !pending && game.balance < MIN_BET;
   const insuranceCost = Math.floor((game.hands[0]?.bet ?? 0) / 2);
 
-  function runAction(fn: () => Promise<PublicGameState>, animateDeal = false) {
+  function runAction(fn: () => Promise<PublicGameState>) {
     setError(null);
+    const prev = gameRef.current;
     startTransition(async () => {
       try {
         const next = await fn();
-        setGame(next);
-        if (animateDeal) setDealKey((k) => k + 1);
+        applyGame(next);
+        animateTransition(prev, next);
         if (next.phase === "settled") await refreshLists();
       } catch (e: unknown) {
         setError(e instanceof Error ? e.message : "Error al procesar la jugada.");
@@ -209,29 +231,40 @@ export function BlackjackTable({
 
   function onDeal() {
     if (selectedBet > game.balance) return;
-    runAction(() => startHand(selectedBet), true);
+    playChip();
+    runAction(() => startHand(selectedBet));
   }
   function onHit() {
-    if (game.sessionId) runAction(() => hitHand(game.sessionId!), true);
+    if (game.sessionId) runAction(() => hitHand(game.sessionId!));
   }
   function onStand() {
     if (game.sessionId) runAction(() => standHand(game.sessionId!));
   }
   function onDouble() {
-    if (game.sessionId) runAction(() => doubleHand(game.sessionId!), true);
+    if (game.sessionId) {
+      playChip();
+      runAction(() => doubleHand(game.sessionId!));
+    }
   }
   function onSplit() {
-    if (game.sessionId) runAction(() => splitHand(game.sessionId!), true);
+    if (game.sessionId) {
+      playChip();
+      runAction(() => splitHand(game.sessionId!));
+    }
   }
   function onSurrender() {
     if (game.sessionId) runAction(() => surrenderHand(game.sessionId!));
   }
   function onInsurance(take: boolean) {
-    if (game.sessionId) runAction(() => insuranceHand(game.sessionId!, take));
+    if (game.sessionId) {
+      if (take) playChip();
+      runAction(() => insuranceHand(game.sessionId!, take));
+    }
   }
   function onNewRound() {
     setError(null);
-    setGame((g) => ({
+    const g = gameRef.current;
+    applyGame({
       ...g,
       hands: [],
       activeHand: 0,
@@ -250,17 +283,20 @@ export function BlackjackTable({
         g.balance >= MIN_BET
           ? "Elige tu apuesta para la siguiente mano."
           : `Sin fichas para apostar. Recibe ${RESCUE_BALANCE} fichas de rescate y sigue jugando.`,
-    }));
+    });
+    setFlight((f) => ({ batch: f.batch + 1, delays: {} }));
   }
   function onRescue() {
     setError(null);
+    playChip();
     startTransition(async () => {
       try {
         const res = await requestRescue();
-        setGame(() => ({
+        applyGame({
           ...emptyState(res.balance),
           message: `Rescate recibido: +${formatChips(res.amount)} fichas. ¡A jugar!`,
-        }));
+        });
+        setFlight((f) => ({ batch: f.batch + 1, delays: {} }));
         setBetAmount(Math.min(25, res.balance));
         await refreshLists();
       } catch (e: unknown) {
@@ -275,6 +311,7 @@ export function BlackjackTable({
   }
   function addChip(v: number) {
     if (!canBet) return;
+    playChip();
     setBetAmount(Math.min(selectedBet + v, game.balance));
   }
 
@@ -289,7 +326,10 @@ export function BlackjackTable({
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6">
+    <div
+      onPointerDown={unlockSound}
+      className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6"
+    >
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <LogoMark />
@@ -316,6 +356,7 @@ export function BlackjackTable({
             </div>
           </div>
           {needsRescue && rescueButton}
+          <SoundToggle />
           <AuthHeader username={username} />
         </div>
       </header>
@@ -339,6 +380,25 @@ export function BlackjackTable({
               </text>
             </svg>
 
+            {/* Zapatilla del croupier: origen de todas las cartas repartidas */}
+            <div
+              ref={shoeRef}
+              className="pointer-events-none absolute right-4 top-4 z-20 flex flex-col items-center gap-1.5 sm:right-8 sm:top-5"
+              aria-hidden="true"
+            >
+              <div className="shoe-stack relative h-[62px] w-[44px] rounded-lg border border-[#c9a24a]/60 bg-[#142b52] sm:h-[70px] sm:w-[50px]">
+                <div className="absolute inset-[4px] rounded-md border border-[#f2c14e]/40 bg-[repeating-linear-gradient(45deg,#173864,#173864_6px,#1c4070_6px,#1c4070_12px)]" />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-full border border-gold/70 bg-[#102544]/90 text-xs font-black text-gold">
+                    A
+                  </div>
+                </div>
+              </div>
+              <span className="rounded-full bg-black/35 px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.18em] text-gold-soft/80">
+                Croupier
+              </span>
+            </div>
+
             {/* Banca */}
             <div className="relative z-10 flex flex-col items-center gap-2 pt-7 sm:pt-8">
               <div className="flex items-center gap-2">
@@ -349,9 +409,7 @@ export function BlackjackTable({
                   </span>
                 )}
               </div>
-              <div key={`${dealKey}-dealer`}>
-                <CardFan cards={game.dealerCards} hiddenHole />
-              </div>
+              <CardFan cards={game.dealerCards} hiddenHole zone="dealer" shoeRef={shoeRef} flight={flight} />
             </div>
 
             {/* Centro: círculo de apuesta + placa de estado */}
@@ -433,7 +491,7 @@ export function BlackjackTable({
                   const isActive = game.phase === "playerTurn" && hi === game.activeHand;
                   return (
                     <div
-                      key={`${dealKey}-hand-${hi}`}
+                      key={`hand-${hi}`}
                       className={`flex flex-col items-center gap-2 rounded-2xl p-2.5 transition-all sm:p-3 ${
                         isActive ? "active-hand-glow" : "bg-black/10"
                       }`}
@@ -454,9 +512,7 @@ export function BlackjackTable({
                           </span>
                         )}
                       </div>
-                      <div key={`${dealKey}-cards-${hi}`}>
-                        <CardFan cards={h.cards} />
-                      </div>
+                      <CardFan cards={h.cards} zone="hand" handIndex={hi} shoeRef={shoeRef} flight={flight} />
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-100/75">
                           {isActive ? "Tu turno" : "Tú"}
@@ -541,9 +597,9 @@ export function BlackjackTable({
             </div>
 
             <div className="mt-4 flex gap-2">
-              <button onClick={() => canBet && setBetAmount(MIN_BET)} disabled={!canBet} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-35">Limpiar</button>
-              <button onClick={() => canBet && setBetAmount(Math.max(MIN_BET, Math.floor(game.balance / 2)))} disabled={!canBet} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-35">1/2</button>
-              <button onClick={() => canBet && setBetAmount(game.balance)} disabled={!canBet} className="flex-1 rounded-lg border border-gold/30 bg-gold/10 px-2 py-1.5 text-xs font-bold text-gold transition hover:bg-gold/20 disabled:opacity-35">All-in</button>
+              <button onClick={() => canBet && (playChip(), setBetAmount(MIN_BET))} disabled={!canBet} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-35">Limpiar</button>
+              <button onClick={() => canBet && (playChip(), setBetAmount(Math.max(MIN_BET, Math.floor(game.balance / 2))))} disabled={!canBet} className="flex-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-xs text-muted transition hover:bg-white/10 disabled:opacity-35">1/2</button>
+              <button onClick={() => canBet && (playChip(), setBetAmount(game.balance))} disabled={!canBet} className="flex-1 rounded-lg border border-gold/30 bg-gold/10 px-2 py-1.5 text-xs font-bold text-gold transition hover:bg-gold/20 disabled:opacity-35">All-in</button>
             </div>
 
             {error && (

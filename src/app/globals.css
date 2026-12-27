@@ -94,15 +94,90 @@ body {
     0 0 26px rgba(242, 193, 78, 0.28);
 }
 
-@keyframes deal-in {
-  from {
-    opacity: 0;
-    transform: translateY(-22px) scale(0.9) rotate(-4deg);
+/* Carta que sale de la zapatilla y aterriza en su casilla, una a una */
+@keyframes card-flight {
+  0% {
+    opacity: 0.9;
+    transform: translate(var(--from-x, 0px), var(--from-y, -120px))
+      rotate(var(--from-rot, -16deg)) scale(0.82);
   }
-  to {
+  58% {
     opacity: 1;
-    transform: translateY(0) scale(1) rotate(0deg);
+    transform: translate(
+        calc(var(--from-x, 0px) * 0.28),
+        calc(var(--from-y, -120px) * 0.28 - 18px)
+      )
+      rotate(calc(var(--from-rot, -16deg) * 0.28)) scale(0.97);
   }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+}
+
+.card-waiting {
+  opacity: 0;
+}
+
+.card-flight {
+  animation: card-flight 430ms cubic-bezier(0.22, 0.72, 0.25, 1) var(--deal-delay, 0ms) both;
+}
+
+.card-slot {
+  will-change: transform, opacity;
+}
+
+.card-fan-tilt {
+  transform-origin: center bottom;
+}
+
+/* Giro 3D al descubrir la carta tapada de la banca */
+.card-flipper {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  transform-style: preserve-3d;
+  transition: transform 480ms cubic-bezier(0.2, 0.78, 0.25, 1);
+}
+
+.card-flipper.is-face-up {
+  transform: rotateY(180deg);
+}
+
+.card-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.card-face-front {
+  transform: rotateY(180deg);
+}
+
+/* Zapatilla del croupier */
+.shoe-stack {
+  transform: rotate(-11deg);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.shoe-stack::before,
+.shoe-stack::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(242, 193, 78, 0.5);
+  background: repeating-linear-gradient(45deg, #173864, #173864 6px, #1c4070 6px, #1c4070 12px);
+}
+
+.shoe-stack::before {
+  transform: translate(5px, -5px);
+  z-index: -1;
+}
+
+.shoe-stack::after {
+  transform: translate(10px, -10px);
+  z-index: -2;
+  opacity: 0.7;
 }
 
 @keyframes pop-in {
@@ -168,10 +243,6 @@ body {
   }
 }
 
-.animate-deal {
-  animation: deal-in 340ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
-}
-
 .animate-pop {
   animation: pop-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
@@ -198,12 +269,18 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-deal,
+  .card-flight,
   .animate-pop,
   .animate-result,
   .animate-chip-tap,
   .felt-glow-win,
   .table-sheen::after {
     animation: none !important;
+  }
+  .card-waiting {
+    opacity: 1;
+  }
+  .card-flipper {
+    transition: none;
   }
 }

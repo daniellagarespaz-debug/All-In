@@ -16,25 +16,19 @@ export function CardView({ card, hidden = false }: { card: Card; hidden?: boolea
   const symbol = SUIT_SYMBOL[card.suit];
 
   return (
-    <div className="relative h-[110px] w-[76px] select-none [perspective:700px] sm:h-[128px] sm:w-[90px]">
-      <div
-        key={faceDown ? "down" : "up"}
-        className={`relative h-full w-full overflow-hidden rounded-xl border shadow-[0_10px_22px_rgba(0,0,0,0.42)] ${
-          faceDown
-            ? "border-[#c9a24a]/60 bg-[#142b52]"
-            : "animate-pop border-[#d6dae2] bg-gradient-to-br from-white via-[#fbfaf6] to-[#f1eee6]"
-        }`}
-      >
-        {faceDown ? (
-          <>
-            <div className="absolute inset-[5px] rounded-lg border border-[#f2c14e]/45 bg-[repeating-linear-gradient(45deg,#173864,#173864_6px,#1c4070_6px,#1c4070_12px)]" />
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full border border-gold/70 bg-[#102544]/90 text-gold shadow-[0_0_12px_rgba(242,193,78,0.25)]">
-                <span className="text-base font-black">A</span>
-              </div>
+    <div className="relative h-[110px] w-[76px] select-none [perspective:800px] sm:h-[128px] sm:w-[90px]">
+      <div className={`card-flipper ${faceDown ? "" : "is-face-up"}`}>
+        {/* Dorso */}
+        <div className="card-face absolute inset-0 overflow-hidden rounded-xl border border-[#c9a24a]/60 bg-[#142b52] shadow-[0_10px_22px_rgba(0,0,0,0.42)]">
+          <div className="absolute inset-[5px] rounded-lg border border-[#f2c14e]/45 bg-[repeating-linear-gradient(45deg,#173864,#173864_6px,#1c4070_6px,#1c4070_12px)]" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border border-gold/70 bg-[#102544]/90 text-gold shadow-[0_0_12px_rgba(242,193,78,0.25)]">
+              <span className="text-base font-black">A</span>
             </div>
-          </>
-        ) : (
+          </div>
+        </div>
+        {/* Cara */}
+        <div className="card-face card-face-front absolute inset-0 overflow-hidden rounded-xl border border-[#d6dae2] bg-gradient-to-br from-white via-[#fbfaf6] to-[#f1eee6] shadow-[0_10px_22px_rgba(0,0,0,0.42)]">
           <div
             className={`flex h-full flex-col justify-between p-2 leading-none ${
               red ? "text-[#d93645]" : "text-[#1b2230]"
@@ -50,7 +44,7 @@ export function CardView({ card, hidden = false }: { card: Card; hidden?: boolea
               <div className="-mt-0.5 text-[13px]">{symbol}</div>
             </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
